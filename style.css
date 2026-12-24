@@ -65,7 +65,9 @@ nav{padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}
 .days button{display:grid;place-items:center}.days button:disabled{opacity:.25;cursor:default}
 .wk button{display:flex;flex-direction:column;justify-content:flex-end;text-align:center;font-size:13px;font-weight:600}
 .step #qty{width:120px;height:56px;font-size:30px;font-weight:700;text-align:center;margin:0}
-.pics{display:flex;gap:8px;overflow-x:auto;padding:12px 0 4px}.pics button{flex:none;width:84px;height:84px;border-radius:12px;overflow:hidden;background:var(--field)}
-.pics img{display:block;width:100%;height:100%;object-fit:cover}
-.big{display:block;width:100%;max-height:60vh;object-fit:contain;border-radius:12px;margin-top:8px;background:var(--field)}
+.cam{position:relative;height:240px;margin-top:8px;border-radius:16px;overflow:hidden;background:#1c1410}
+.cam video{width:100%;height:100%;object-fit:cover}.cam i{position:absolute;inset:22% 12%;border:3px solid #ffd54a;border-radius:12px}
+#scanmsg{padding-top:12px}.codes{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:5px}.codes input{margin:0}.codes button{padding:0 18px;border-radius:12px;background:var(--btn);color:#fff;font-weight:700}
 #sheet .wide{margin:8px 0}
+.when{position:relative}.when h1{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:5px;text-decoration-color:color-mix(in srgb,currentColor 35%,transparent)}
+#jump{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}#jump::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
