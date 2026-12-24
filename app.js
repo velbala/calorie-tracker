@@ -30,9 +30,11 @@ const text = (v, max) => String(v ?? '').slice(0, max);
 const cleanFood = f => Array.isArray(f) && f[0] ? [text(f[0], 80), text(f[1], 40) || '1 serving', num(f[2]), num(f[3]), num(f[4]), num(f[5])] : null;
 function clean(r) {
   if (!r || typeof r !== 'object' || !r.days || typeof r.days !== 'object') throw new Error('Not a calorie tracker backup');
-  const out = { v: 2, goal: { k: 3000, p: 140, c: 240, f: 70 }, base: BASE.map((b, i) => text(r.base?.[i], 30) || b), foods: [], days: {} };
+  const out = { v: 3, goal: { k: 3000, p: 195, c: 335, f: 98 }, base: BASE.map((b, i) => text(r.base?.[i], 30) || b), foods: [], days: {} };
   for (const k in out.goal) out.goal[k] = num(r.goal?.[k]) || out.goal[k];
   if (!r.v && out.goal.k === 2200) out.goal.k = 3000; // data from before v2 still on the old example goal
+  const g = out.goal;
+  if (!(r.v >= 3) && g.k === 3000 && g.p === 140 && g.c === 240 && g.f === 70) Object.assign(g, { p: 195, c: 335, f: 98 }); // same balance, scaled to 3,000
   if (Array.isArray(r.foods)) out.foods = r.foods.map(cleanFood).filter(Boolean);
   for (const [k, d] of Object.entries(r.days)) {
     if (!/^\d{4}-\d\d-\d\d$/.test(k) || !Array.isArray(d?.meals) || !d.meals.length) continue;
