@@ -25,30 +25,38 @@ const today = () => keyOf(new Date());
 
 /* ---------- saved data ----------
    {v, goal:{k,p,c,f}, base:[4 names], foods:[own foods], codes:{barcode: food}, days:{'YYYY-MM-DD':{meals:[{n,c,extra}], log:[{f,m,q,s}], sup:[{n,d}]}},
-    tpl:[{n, ex:[{n,sets,j}]}], work:[{id:'YYYY-MM-DDTHH:MM:SS', n, min, note, s, ex:[{n,t,j,note, sets:[[lb,reps]]}]}] newest first, live: the workout in progress or null}
-   In an exercise, t means timed (seconds instead of reps) and j means superset with the next one.
+    tpl:[{n, ex:[{n,sets,j}]}], work:[{id:'YYYY-MM-DDTHH:MM:SS', n, min, note, s, ex:[{n,t,j,note, sets:[[lb,reps]]}]}] newest first, live: the workout in progress or null,
+    info:{name in lower case: {n, p: body part, t, rest}}, opt:{rest, bar, sound, awake}, body:{name: [[date, value]]}}
+   In an exercise, t is 1 for timed (seconds instead of reps) or 2 for cardio (miles and minutes), and j means superset with the next one.
+   A finished set is [lb, reps] or [lb, reps, type, rpe], where type is W warm-up, D drop set, F to failure or empty.
    A food is [name, serving, calories, protein, carbs, fat]; each log entry keeps its own copy. s marks an imported entry. */
 const text = (v, max) => String(v ?? '').slice(0, max);
 const cleanFood = f => Array.isArray(f) && f[0] ? [text(f[0], 80), text(f[1], 40) || '1 serving', num(f[2]), num(f[3]), num(f[4]), num(f[5])] : null;
-const cleanEx = (e, sets) => ({ n: text(e.n, 60).trim(), ...(e.t ? { t: 1 } : {}), ...(e.j ? { j: 1 } : {}), ...(e.note ? { note: text(e.note, 300) } : {}), sets });
+const cleanEx = (e, sets) => ({ n: text(e.n, 60).trim(), ...([1, 2].includes(e.t) ? { t: e.t } : {}), ...(e.j ? { j: 1 } : {}), ...(e.note ? { note: text(e.note, 300) } : {}), sets });
+const BODY = [['Weight', 'lb'], ['Body fat', '%'], ['Neck', 'in'], ['Shoulders', 'in'], ['Chest', 'in'], ['Waist', 'in'], ['Hips', 'in'], ['Left arm', 'in'], ['Right arm', 'in'], ['Left thigh', 'in'], ['Right thigh', 'in'], ['Left calf', 'in'], ['Right calf', 'in']];
+const kindOf = x => /^[WDF]$/.test(x) ? x : '', rpeOf = x => Math.min(10, num(x));
+const cleanSet = s => { const a = [num(s[0]), num(s[1])], k = kindOf(s[2]), r = rpeOf(s[3]); return k || r ? [...a, k, r] : a; };
 const list = x => Array.isArray(x) ? x : [];
 function cleanWork(r, out) {
   const named = x => x && text(x.n, 60).trim(), blank = v => v == null ? null : num(v);
-  out.tpl = list(r.tpl).filter(named).map(x => ({ n: text(x.n, 60).trim(), ex: list(x.ex).filter(named).map(e => cleanEx(e, Math.min(20, Math.max(1, Math.floor(num(e.sets)))))) }));
+  out.tpl = list(r.tpl).filter(named).map(x => ({ n: text(x.n, 60).trim(), ...(text(x.f, 30).trim() ? { f: text(x.f, 30).trim() } : {}), ex: list(x.ex).filter(named).map(e => cleanEx(e, Math.min(20, Math.max(1, Math.floor(num(e.sets)))))) }));
   out.work = list(r.work).filter(x => named(x) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(x.id)).map(x => ({
     id: x.id, n: text(x.n, 60).trim(), min: Math.round(num(x.min)), ...(x.note ? { note: text(x.note, 300) } : {}), ...(x.s ? { s: 1 } : {}),
-    ex: list(x.ex).filter(named).map(e => cleanEx(e, list(e.sets).filter(Array.isArray).map(s => [num(s[0]), num(s[1])]).filter(s => s[1] > 0))).filter(e => e.sets.length),
+    ex: list(x.ex).filter(named).map(e => cleanEx(e, list(e.sets).filter(Array.isArray).map(cleanSet).filter(s => s[1] > 0))).filter(e => e.sets.length),
   })).sort(newest);
+  for (const [k, x] of Object.entries(r.info || {})) if (named(x)) out.info[text(k, 60)] = { n: text(x.n, 60), ...(x.p ? { p: text(x.p, 20), t: [1, 2].includes(x.t) ? x.t : 0 } : {}), ...(x.rest != null ? { rest: num(x.rest) } : {}) };
+  for (const k in out.opt) if (r.opt?.[k] != null) out.opt[k] = num(r.opt[k]);
+  for (const [k] of BODY) { const l = list(r.body?.[k]).filter(x => Array.isArray(x) && /^\d{4}-\d\d-\d\d$/.test(x[0]) && num(x[1])).map(x => [x[0], num(x[1])]); if (l.length) out.body[k] = l.sort((a, b) => a[0] < b[0] ? -1 : 1); }
   const l = r.live;
   if (named(l) && num(l.at)) out.live = {
-    n: text(l.n, 60), at: num(l.at), last: num(l.last), rest: num(l.rest), ...(l.of ? { of: text(l.of, 19) } : {}),
-    ex: list(l.ex).filter(named).map(e => cleanEx(e, list(e.sets).filter(Array.isArray).map(s => [blank(s[0]), blank(s[1]), s[2] ? 1 : 0]))),
+    n: text(l.n, 60), at: num(l.at), last: num(l.last), rest: num(l.rest), len: num(l.len), ...(l.tp ? { tp: text(l.tp, 60) } : {}), ...(l.of ? { of: text(l.of, 19) } : {}),
+    ex: list(l.ex).filter(named).map(e => cleanEx(e, list(e.sets).filter(Array.isArray).map(s => [blank(s[0]), blank(s[1]), s[2] ? 1 : 0, kindOf(s[3]), rpeOf(s[4])]))),
   };
 }
 const newest = (a, b) => a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
 function clean(r) {
   if (!r || typeof r !== 'object' || !r.days || typeof r.days !== 'object') throw new Error('Not a calorie tracker backup');
-  const out = { v: 3, goal: { k: 3000, p: 195, c: 335, f: 98 }, base: BASE.map((b, i) => text(r.base?.[i], 30) || b), foods: [], codes: {}, days: {}, tpl: [], work: [], live: null };
+  const out = { v: 3, goal: { k: 3000, p: 195, c: 335, f: 98 }, base: BASE.map((b, i) => text(r.base?.[i], 30) || b), foods: [], codes: {}, days: {}, tpl: [], work: [], live: null, info: {}, opt: { rest: 120, bar: 45, sound: 1, awake: 1 }, body: {} };
   for (const k in out.goal) out.goal[k] = num(r.goal?.[k]) || out.goal[k];
   if (!r.v && out.goal.k === 2200) out.goal.k = 3000; // data from before v2 still on the old example goal
   const g = out.goal;
@@ -209,6 +217,7 @@ function draw(keep) {
   $('main').scrollTop = keep ? y : 0;
   const b = t => `<button data-tab="${t}" ${tab === t ? 'aria-current="page"' : ''}>${ic(TABS[t])}${t}</button>`;
   $('nav').innerHTML = b('Today') + b('Workout') + `<button id="add" data-add="" aria-label="Add food">${ic(PLUS, 28)}</button>` + b('Week') + b('Goals');
+  tick();
 }
 
 /* ---------- sheets ---------- */
@@ -268,8 +277,8 @@ function toast(t, undo) {
 }
 
 /* ---------- backup ---------- */
-async function exportData() {
-  const file = new File([JSON.stringify(S)], `calories-backup-${today()}.json`, { type: 'application/json' });
+const exportData = () => shareFile(new File([JSON.stringify(S)], `calories-backup-${today()}.json`, { type: 'application/json' }));
+async function shareFile(file) {
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return; }
     catch (e) { if (e.name === 'AbortError') return; }
@@ -433,36 +442,57 @@ function scanned(f, code) {
 }
 
 /* ---------- workouts ---------- */
-let page = '', every = false, typing = 0, audio = null;
+let page = '', every = false, typing = 0, audio = null, awake = null, month = '';
+const PARTS = ['Chest', 'Back', 'Shoulders', 'Arms', 'Legs', 'Core', 'Full Body', 'Cardio', 'Other'];
 const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const lb = w => String(Math.round(w * 100) / 100);
 const half = w => Math.round(w * 2) / 2; // tags like 110.1 and 185.2 count as the same weight as 110 and 185
 const oneRep = ([w, r]) => r === 1 ? half(w) : r <= 12 ? half(w) * (1 + r / 30) : 0; // the estimate is not meaningful above 12 reps
-const setText = (s, t) => t ? `${s[0] ? lb(s[0]) + ' lb, ' : ''}${s[1]} sec` : s[0] ? `${lb(s[0])} lb × ${s[1]}` : `${s[1]} reps`;
+const MARK = { W: 'warm-up', D: 'drop set', F: 'to failure' };
+const baseText = (s, t) => t === 2 ? `${s[0] ? lb(s[0]) + ' mi, ' : ''}${lb(s[1])} min` : t ? `${s[0] ? lb(s[0]) + ' lb, ' : ''}${s[1]} sec` : s[0] ? `${lb(s[0])} lb × ${s[1]}` : `${s[1]} reps`;
+const setText = (s, t) => baseText(s, t) + (s[3] ? ` @${s[3]}` : '') + (s[2] ? ` (${MARK[s[2]]})` : '');
+const setsText = e => e.sets.map(s => setText(s, e.t)).join(', ');
 const plural = (x, w) => `${n(x)} ${w}${x === 1 ? '' : 's'}`;
 const clock = ms => { const s = Math.max(0, Math.round(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
 const stamp = d => `${keyOf(d)}T${[d.getHours(), d.getMinutes(), d.getSeconds()].map(x => String(x).padStart(2, '0')).join(':')}`;
 const shortDate = id => { const d = dateOf(id.slice(0, 10)); return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); };
 const ago = id => { const x = Math.round((dateOf(today()) - dateOf(id.slice(0, 10))) / 864e5); return x <= 0 ? 'today' : x === 1 ? 'yesterday' : x < 30 ? x + ' days ago' : shortDate(id); };
+const options = (l, v) => l.map(x => { const [a, b] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(a)}" ${String(a) === String(v) ? 'selected' : ''}>${esc(b)}</option>`; }).join('');
+const RESTS = [[0, 'Off'], ...[30, 45, 60, 75, 90, 105, 120, 150, 180, 210, 240, 300].map(s => [s, clock(s * 1000)])];
+const next = ic('M9 5l7 7-7 7', 20);
 // Supersets get a bar on the left, in alternating colors so neighbours stay apart.
 const joined = (ex, i) => {
   if (!(ex[i].j && i < ex.length - 1 || ex[i - 1]?.j)) return '';
   const nth = ex.slice(0, i + 1).filter((e, k) => e.j && !ex[k - 1]?.j).length;
   return nth % 2 ? 'ss' : 'ss alt';
 };
+const moveUp = (x, i) => { [x[i - 1], x[i]] = [x[i], x[i - 1]]; [x[i - 1].j, x[i].j] = [x[i].j, x[i - 1].j]; }; // the superset links stay in place
+const dropAt = (x, i) => { if (!x[i].j && x[i - 1]) delete x[i - 1].j; x.splice(i, 1); };
 
+/* What is known about an exercise. S.info holds your own exercises and your rest times. */
+const infoOf = name => S.info[name.trim().toLowerCase()] || {};
+function partOf(name) {
+  const p = infoOf(name).p; if (p) return p;
+  for (const [part, re] of [['Shoulders', /reverse fly|rear delt/i], ['Back', /back extension/i], ['Legs', /\bleg|squat|calf|\bhip\b|glute|hamstring|quad|lunge/i], ['Arms', /tricep|bicep|curl|forearm|wrist/i], ['Shoulders', /shoulder|delt|raise|face pull|shrug|overhead/i], ['Core', /crunch|plank|pallof|\bcore\b|\babs?\b|sit.?up/i], ['Chest', /chest|bench|\bfly|\bpec|push.?up|\bdip/i], ['Back', /\brow\b|\blats?\b|pull|back|deadlift/i]]) if (re.test(name)) return part;
+  return 'Other';
+}
+const restFor = name => infoOf(name).rest ?? S.opt.rest;
 // The most recent time this exercise was done, before the workout being edited if there is one.
 function lastTime(name, before = '9') {
   for (const w of S.work) if (w.id < before) { const e = w.ex.find(e => same(e.n, name)); if (e) return { w, e }; }
   return null;
 }
-const isTimed = name => { const l = lastTime(name); return l ? !!l.e.t : /\b(plank|hold|hang)\b/i.test(name); };
-// Bests: h heaviest, e estimated one-rep max, m most reps without weight (or longest time). Each is {v, s: the set, id}.
+const typeOf = name => { const l = lastTime(name); return l ? l.e.t || 0 : infoOf(name).t ?? (/\b(plank|hold|hang)\b/i.test(name) ? 1 : 0); };
+/* Bests: h heaviest (or farthest), e estimated one-rep max, x most weight times reps in a set,
+   m most reps without weight (or longest time). Each is {v, s: the set, id}. Warm-ups never count. */
 function addBest(b, e, id) {
+  const helped = /assisted/i.test(e.n);
   for (const s of e.sets) {
+    if (s[2] === 'W') continue;
     const put = (k, v, tie = 0) => { if (v > 0 && (!b[k] || v > b[k].v || v === b[k].v && tie > b[k].tie)) b[k] = { v, tie, s, id }; };
-    if (!e.t) { put('h', half(s[0]), s[1]); put('e', s[0] ? oneRep(s) : 0); }
-    if (e.t || !s[0]) put('m', s[1]);
+    if (e.t === 2) put('h', s[0], -s[1]);
+    else if (!e.t && !helped) { put('h', half(s[0]), s[1]); put('e', s[0] ? oneRep(s) : 0); if (s[1] <= 50) put('x', half(s[0]) * s[1]); }
+    if (e.t || !s[0] || helped) put('m', s[1]);
   }
   b.seen = 1; return b;
 }
@@ -471,112 +501,243 @@ const bests = (name, before = '9') => S.work.reduce((b, w) => w.id < before ? w.
 function broke(b, e) {
   if (!b?.seen) return [];
   const x = addBest({}, e, ''), up = k => x[k] && x[k].v > (b[k]?.v ?? 0) + .01;
-  return [up('h') && 'Heaviest', up('e') && b.e && 'Best est. 1-rep max', up('m') && b.m && (e.t ? 'Longest' : 'Most reps')].filter(Boolean);
+  return [up('h') && (e.t === 2 ? b.h && 'Farthest' : 'Heaviest'), up('e') && b.e && 'Best est. 1-rep max', up('x') && b.x && 'Most volume in a set', up('m') && b.m && (e.t ? 'Longest' : 'Most reps')].filter(Boolean);
 }
 function allRecords() { // workout id -> {exercise index: records broken}
   const b = {}, out = {};
   for (const w of [...S.work].reverse()) {
     out[w.id] = {};
-    w.ex.forEach((e, i) => { const k = e.n.toLowerCase(), r = broke(b[k], e); if (r.length) out[w.id][i] = r; });
+    w.ex.forEach((e, i) => { const r = broke(b[e.n.toLowerCase()], e); if (r.length) out[w.id][i] = r; });
     w.ex.forEach(e => addBest(b[e.n.toLowerCase()] ??= {}, e, w.id));
   }
   return out;
 }
-function exNames() {
+function exNames() { // only yours: most used first, then ones in templates or that you created
   const c = new Map(), add = (x, v) => { const k = x.toLowerCase(), y = c.get(k); if (y) y[1] += v; else c.set(k, [x, v]); };
   for (const w of S.work) for (const e of w.ex) add(e.n, 1);
   for (const t of S.tpl) for (const e of t.ex) add(e.n, 0);
+  for (const x of Object.values(S.info)) if (x.p) add(x.n, 0);
   return [...c.values()].sort((a, b) => b[1] - a[1]).map(x => x[0]);
 }
+const findEx = (q, part) => { const w = q.toLowerCase().split(/\s+/).filter(Boolean); return exNames().filter(x => (!part || partOf(x) === part) && w.every(y => x.toLowerCase().includes(y))); };
+const partPick = id => `<select id="${id}" aria-label="Body part">${options([['', 'All body parts'], ...PARTS], '')}</select>`;
+const volume = e => e.t ? 0 : e.sets.reduce((a, s) => s[2] === 'W' ? a : a + s[0] * s[1], 0);
 
+/* ---------- workout pages ---------- */
+const backTo = `<button class="backb" data-w="home">${ic('M15 5l-7 7 7 7', 20)}Workouts</button>`;
 function workRow(w, i, rec) {
-  const k = rec ? Object.keys(rec[w.id]).length : 0;
+  const k = rec ? Object.values(rec[w.id]).flat().length : 0;
   return `<button class="row" data-w="open" data-i="${i}"><span>${esc(w.n)}<small>${shortDate(w.id)}, ${plural(w.ex.reduce((a, e) => a + e.sets.length, 0), 'set')}${w.min ? `, ${w.min} min` : ''}</small></span>${k ? `<b class="pr">${plural(k, 'PR')}</b>` : ''}</button>`;
 }
 function workScreen() {
   if (page === 'live' && S.live) return liveScreen();
-  const backTo = `<button class="backb" data-w="home">${ic('M15 5l-7 7 7 7', 20)}Workouts</button>`;
-  if (page === 'records') return `<div class="top">${backTo}<h1>Personal records</h1><p>Your heaviest set for each exercise</p></div><section><input id="rq" type="search" placeholder="Search exercises" aria-label="Search exercises"><div id="rres">${recordList('')}</div></section>`;
+  if (page === 'records') return `<div class="top">${backTo}<h1>Exercises</h1><p>Records, charts and history</p></div><section><input id="rq" type="search" placeholder="Search exercises" aria-label="Search exercises">${partPick('rp')}<div id="rres">${recordList('', '')}</div><button class="wide" data-w="newex" style="margin-top:18px">${ic(PLUS, 20)}Create an exercise</button></section>`;
+  if (page === 'calendar') return calendarPage();
+  if (page === 'body') return `<div class="top">${backTo}<h1>Measurements</h1><p>Tap one to log it</p></div><section>${BODY.map(([k, u]) => { const l = S.body[k]?.at(-1); return `<button class="row" data-w="body" data-n="${k}"><span>${k}<small>${l ? shortDate(l[0]) : 'Nothing logged yet'}</small></span><b>${l ? lb(l[1]) + ' ' + u : ''}</b></button>`; }).join('')}</section>`;
   const rec = allRecords(), week = S.work.filter(w => w.id.slice(0, 10) >= shift(today(), -6)).length, some = every ? S.work : S.work.slice(0, 8);
+  const row = (x, i) => { const l = S.work.find(w => same(w.n, x.n)); return `<button class="row" data-w="tpl" data-i="${i}"><span>${esc(x.n)}<small>${plural(x.ex.length, 'exercise')}${l ? ', last done ' + ago(l.id) : ''}</small></span>${next}</button>`; };
+  const folders = [...new Set(S.tpl.map(x => x.f || ''))].sort(), go = (p, t, s) => `<button class="row" data-w="page" data-n="${p}"><span>${t}<small>${s}</small></span>${next}</button>`;
   return `<div class="top"><h1>Workouts</h1><p>${week ? plural(week, 'workout') + ' in the last 7 days' : S.work.length ? 'Last one: ' + ago(S.work[0].id) : 'Nothing logged yet'}</p></div>` +
-    (S.live ? `<section><button class="go" style="margin:0" data-w="resume">${S.live.of ? 'Keep editing' : 'Resume'} ${esc(S.live.n)}</button></section>` : '') +
-    `<section><div class="mh"><h2>Templates</h2><button class="plus" data-w="newtpl" aria-label="New template">${ic(PLUS, 20)}</button></div>${S.tpl.map((x, i) => { const l = S.work.find(w => same(w.n, x.n)); return `<button class="row" data-w="tpl" data-i="${i}"><span>${esc(x.n)}<small>${plural(x.ex.length, 'exercise')}${l ? ', last done ' + ago(l.id) : ''}</small></span>${ic('M9 5l7 7-7 7', 20)}</button>`; }).join('') || '<p class="none">No templates yet. Make one, or import your history from Goals.</p>'}<button class="wide" data-w="empty" style="margin-top:14px">Start an empty workout</button></section>` +
-    `<section><button class="row" data-w="records"><span>Personal records<small>${plural(exNames().length, 'exercise')}</small></span>${ic('M9 5l7 7-7 7', 20)}</button></section>` +
+    `<section><button class="go" style="margin:0" data-w="empty">Start an empty workout</button></section>` +
+    `<section><div class="mh"><h2>Templates</h2><button class="plus" data-w="newtpl" aria-label="New template">${ic(PLUS, 20)}</button></div>${folders.map(f => (f ? `<h3>${esc(f)}</h3>` : '') + S.tpl.map((x, i) => (x.f || '') === f ? row(x, i) : '').join('')).join('') || '<p class="none">No templates yet. Make one, or import your history from Goals.</p>'}</section>` +
+    `<section>${go('records', 'Exercises and records', 'Your exercises, with PRs and charts')}${go('calendar', 'Calendar', 'Which days you trained')}${go('body', 'Measurements', S.body.Weight?.length ? 'Weight ' + lb(S.body.Weight.at(-1)[1]) + ' lb' : 'Body weight, body fat and more')}<button class="row" data-w="settings"><span>Workout settings<small>Rest timer ${S.opt.rest ? clock(S.opt.rest * 1000) : 'off'}</small></span>${next}</button></section>` +
     `<section><div class="mh"><h2>History</h2></div>${some.map((w, i) => workRow(w, i, rec)).join('') || '<p class="none">Finished workouts show up here</p>'}${S.work.length > some.length ? `<button class="link" data-w="all">Show all ${n(S.work.length)}</button>` : ''}</section>`;
 }
-function recordList(q) {
-  q = q.toLowerCase().trim();
-  return exNames().filter(x => x.toLowerCase().includes(q)).map(x => {
-    const b = bests(x), top = b.h || b.m, t = isTimed(x);
-    return `<button class="row" data-w="exercise" data-n="${esc(x)}"><span>${esc(x)}<small>${top ? shortDate(top.id) : 'Not done yet'}</small></span><b>${top ? setText(top.s, t) : ''}</b></button>`;
+function recordList(q, part) {
+  return findEx(q, part).map(x => {
+    const b = bests(x), top = b.h || b.m, t = typeOf(x);
+    return `<button class="row" data-w="exercise" data-n="${esc(x)}"><span>${esc(x)}<small>${partOf(x)}${top ? ', ' + shortDate(top.id) : ''}</small></span><b>${top ? baseText(top.s, t) : ''}</b></button>`;
   }).join('') || '<p class="none" style="padding-top:16px">No exercises found</p>';
 }
+function calendarPage() {
+  const [y, m] = month.split('-').map(Number), first = new Date(y, m - 1, 1), days = new Date(y, m, 0).getDate(), on = {};
+  for (const w of S.work) on[w.id.slice(0, 10)] = (on[w.id.slice(0, 10)] || 0) + 1;
+  const sun = shift(today(), -new Date().getDay()), weeks = Array.from({ length: 8 }, (_, i) => shift(sun, (i - 7) * 7)), v = weeks.map(k => S.work.filter(w => w.id.slice(0, 10) >= k && w.id.slice(0, 10) < shift(k, 7)).length), mx = Math.max(...v, 1);
+  const cells = Array.from({ length: days }, (_, i) => { const k = `${month}-${String(i + 1).padStart(2, '0')}`; return on[k] ? `<button data-w="day" data-n="${k}" aria-label="${shortDate(k)}, ${plural(on[k], 'workout')}">${i + 1}</button>` : `<span class="${k === today() ? 'now' : ''}">${i + 1}</span>`; });
+  const count = Object.keys(on).filter(k => k.startsWith(month)).length;
+  return `<div class="top">${backTo}<div class="days"><button data-w="month" data-i="-1" aria-label="Previous month">${ic('M15 5l-7 7 7 7')}</button><div><h1>${first.toLocaleDateString('en-US', { month: 'long' })}</h1><p>${y}, ${plural(count, 'day')} trained</p></div><button data-w="month" data-i="1" aria-label="Next month" ${month >= today().slice(0, 7) ? 'disabled' : ''}>${ic('M9 5l7 7-7 7')}</button></div></div>` +
+    `<section><div class="cal">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(x => `<small>${x}</small>`).join('')}${'<i></i>'.repeat(first.getDay())}${cells.join('')}</div></section>` +
+    `<section><h2>Workouts per week</h2><div class="weeks" role="img" aria-label="Workouts per week, last 8 weeks: ${v.join(', ')}">${weeks.map((k, i) => `<div><b>${v[i]}</b><i style="height:${v[i] / mx * 90}px"></i><small>${i % 2 ? shortDate(k).split(',')[0] : ''}</small></div>`).join('')}</div></section>`;
+}
+
+/* ---------- charts: one line over time, drag or tap to read a value ---------- */
+let plot = null;
+function chart(points, unit) {
+  if (points.length < 2) { plot = null; return `<p class="none">${points.length ? 'The chart starts after your second entry' : 'Nothing to chart yet'}</p>`; }
+  const v = points.map(p => p.v), t = points.map(p => +dateOf(p.id.slice(0, 10))), lo = Math.min(...v), hi = Math.max(...v), pad = (hi - lo || hi || 1) * .12, a = Math.max(0, lo - pad), b = hi + pad;
+  const xs = t.map(x => 8 + (x - t[0]) / (t.at(-1) - t[0] || 1) * 282), ys = v.map(y => 140 - (y - a) / (b - a) * 126);
+  plot = { points, xs, ys, unit };
+  const grid = [lo, hi].filter((x, i, l) => l.indexOf(x) === i).map(x => { const y = 140 - (x - a) / (b - a) * 126; return `<line x1="0" x2="298" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="335" y="${y + 4}" text-anchor="end">${hi - lo < 10 ? lb(Math.round(x * 10) / 10) : n(x)}</text>`; }).join('');
+  return `<p id="pv" class="pv" aria-live="polite">${plotText(points.length - 1)}</p><svg id="plot" viewBox="0 0 335 162" role="img" aria-label="${points.length} points from ${shortDate(points[0].id)} to ${shortDate(points.at(-1).id)}, lowest ${n(lo)}, highest ${n(hi)} ${unit}">${grid}<polyline points="${xs.map((x, i) => x.toFixed(1) + ',' + ys[i].toFixed(1)).join(' ')}" fill="none" stroke="var(--red)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><line id="px" y1="8" y2="142" x1="${xs.at(-1)}" x2="${xs.at(-1)}" stroke="var(--soft)"/><circle id="pc" r="5" cx="${xs.at(-1)}" cy="${ys.at(-1)}" fill="var(--red)" stroke="var(--bg)" stroke-width="2"/><text x="8" y="158">${shortDate(points[0].id)}</text><text x="290" y="158" text-anchor="end">${shortDate(points.at(-1).id)}</text></svg>`;
+}
+const plotText = i => `<b>${lb(Math.round(plot.points[i].v * 10) / 10)} ${plot.unit}</b> ${shortDate(plot.points[i].id)}`;
+function readPlot(ev) {
+  const el = $('plot'); if (!el || !plot || !el.contains(ev.target)) return;
+  const r = el.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width * 335;
+  const i = plot.xs.reduce((a, y, k) => Math.abs(y - x) < Math.abs(plot.xs[a] - x) ? k : a, 0);
+  $('px').setAttribute('x1', plot.xs[i]); $('px').setAttribute('x2', plot.xs[i]); $('pc').setAttribute('cx', plot.xs[i]); $('pc').setAttribute('cy', plot.ys[i]); $('pv').innerHTML = plotText(i);
+}
+$('phone').addEventListener('pointerdown', readPlot);
+$('phone').addEventListener('pointermove', readPlot);
+const CHARTS = [
+  [['e', 'Estimated 1-rep max', 'lb'], ['h', 'Heaviest set', 'lb'], ['vol', 'Total volume', 'lb'], ['m', 'Most reps without weight', 'reps']],
+  [['m', 'Longest', 'sec'], ['tot', 'Total time', 'sec']],
+  [['h', 'Distance', 'mi'], ['m', 'Time', 'min']],
+];
+function exPoints(name, k) {
+  return [...S.work].reverse().flatMap(w => {
+    const l = w.ex.filter(e => same(e.n, name)); if (!l.length) return [];
+    const b = l.reduce((b, e) => addBest(b, e, w.id), {}), v = k === 'vol' ? l.reduce((a, e) => a + volume(e), 0) : k === 'tot' ? l.reduce((a, e) => a + e.sets.reduce((a, s) => a + s[1], 0), 0) : b[k]?.v;
+    return v ? [{ id: w.id, v }] : [];
+  });
+}
 function exerciseSheet(name) {
-  const b = bests(name), t = isTimed(name), fact = (k, l, v) => b[k] ? `<div class="fact"><span>${l}<small class="none" style="display:block;padding:0">${shortDate(b[k].id)}</small></span><b>${v(b[k])}</b></div>` : '';
-  const past = S.work.flatMap(w => w.ex.filter(e => same(e.n, name)).map(e => [w, e]));
-  open(head(name) + fact('h', 'Heaviest', x => setText(x.s, t)) + fact('e', 'Best estimated 1-rep max', x => n(x.v) + ' lb') + fact('m', t ? 'Longest' : 'Most reps without weight', x => setText(x.s, t)) +
-    `<h2 style="margin-top:20px">History</h2>${past.slice(0, 20).map(([w, e]) => `<div class="row"><span>${shortDate(w.id)}<small>${e.sets.map(s => setText(s, e.t)).join(', ')}</small>${e.note ? `<small>${esc(e.note)}</small>` : ''}</span></div>`).join('') || '<p class="none">Not done yet</p>'}${past.length > 20 ? `<p class="none" style="padding-top:12px">Showing the latest 20 of ${n(past.length)}</p>` : ''}`);
+  const b = bests(name), t = typeOf(name), fact = (k, l, v) => b[k] ? `<div class="fact"><span>${l}<small class="none" style="display:block;padding:0">${shortDate(b[k].id)}</small></span><b>${v(b[k])}</b></div>` : '';
+  const past = S.work.flatMap(w => w.ex.filter(e => same(e.n, name)).map(e => [w, e])), kinds = CHARTS[t].filter(([k]) => exPoints(name, k).length), say = x => baseText(x.s, t);
+  const reps = {}; if (!t) for (const [, e] of past) for (const s of e.sets) if (s[2] !== 'W' && s[0] && s[1] <= 12 && s[0] > (reps[s[1]] || 0)) reps[s[1]] = s[0];
+  cur = { ...cur, name };
+  open(head(name) + `<p class="none">${partOf(name)}${past.length ? `. Done ${plural(past.length, 'time')}, ${plural(past.reduce((a, [, e]) => a + e.sets.length, 0), 'set')}` : ''}</p>` +
+    (past.length ? fact('h', t === 2 ? 'Farthest' : 'Heaviest', say) + fact('e', 'Best estimated 1-rep max', x => n(x.v) + ' lb') + fact('x', 'Most volume in a set', say) + fact('m', t ? 'Longest' : 'Most reps without weight', say) : '') +
+    (kinds.length ? `<h2 style="margin-top:20px">Progress</h2>${kinds.length > 1 ? `<select id="ck" aria-label="What to chart">${options(kinds, kinds[0][0])}</select>` : ''}<div id="chart">${chart(exPoints(name, kinds[0][0]), kinds[0][2])}</div>` : '') +
+    (Object.keys(reps).length ? `<details><summary>Best weight for each rep count</summary><div class="reps"><small>Reps</small><small>Best done</small><small>Estimated</small>${Array.from({ length: 12 }, (_, i) => `<b>${i + 1}</b><span>${reps[i + 1] ? lb(reps[i + 1]) + ' lb' : '–'}</span><span>${b.e ? n(i ? b.e.v / (1 + (i + 1) / 30) : b.e.v) + ' lb' : '–'}</span>`).join('')}</div></details>` : '') +
+    `<h2 style="margin-top:20px">History</h2>${past.slice(0, 20).map(([w, e]) => `<div class="row"><span>${shortDate(w.id)}<small>${setsText(e)}</small>${e.note ? `<small>${esc(e.note)}</small>` : ''}</span></div>`).join('') || '<p class="none">Not done yet</p>'}${past.length > 20 ? `<p class="none" style="padding-top:12px">Showing the latest 20 of ${n(past.length)}</p>` : ''}${infoOf(name).p && !past.length ? '<button class="link" data-w="delex">Delete this exercise</button>' : ''}`);
 }
+
+/* ---------- body measurements: S.body = {name: [[date, value]] oldest first} ---------- */
+function bodySheet(k) {
+  const u = BODY.find(x => x[0] === k)[1], l = S.body[k] || []; cur = { body: k };
+  open(head(k) + `<form id="bodyf"><div class="two"><div><label for="bv">${k} (${u})</label><input id="bv" inputmode="decimal" required placeholder="${l.length ? lb(l.at(-1)[1]) : ''}"></div><div><label for="bd">Date</label><input id="bd" type="date" max="${today()}" value="${today()}"></div></div><button class="go" type="submit">Log it</button></form>${l.length ? `<div style="margin-top:20px">${chart(l.map(([id, v]) => ({ id, v })), u)}</div>` : ''}` +
+    [...l].reverse().slice(0, 30).map(([d, v]) => `<div class="row"><span>${shortDate(d)}</span><b>${lb(v)} ${u}</b><button class="mini" data-w="delbody" data-n="${d}" aria-label="Remove ${shortDate(d)}">Remove</button></div>`).join(''));
+}
+
+/* ---------- finished workouts ---------- */
 function workSheet(i) {
-  const w = S.work[i], rec = allRecords()[w.id], vol = w.ex.reduce((a, e) => a + (e.t ? 0 : e.sets.reduce((a, s) => a + s[0] * s[1], 0)), 0); cur = { i };
+  const w = S.work[i], rec = allRecords()[w.id], vol = w.ex.reduce((a, e) => a + volume(e), 0); cur = { i };
   open(head(w.n) + `<p class="none">${dateOf(w.id.slice(0, 10)).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}${w.min ? `, ${w.min} min` : ''}${vol ? `. ${n(vol)} lb lifted in total` : ''}</p>${w.note ? `<p class="none">${esc(w.note)}</p>` : ''}` +
-    w.ex.map((e, j) => `<div class="row ${joined(w.ex, j)}"><span>${esc(e.n)}<small>${e.sets.map(s => setText(s, e.t)).join(', ')}</small>${e.note ? `<small>${esc(e.note)}</small>` : ''}${rec[j] ? `<small class="pr">PR: ${rec[j].join(', ')}</small>` : ''}</span></div>`).join('') +
-    `<button class="go" data-w="editwork">Edit</button><button class="link" data-w="delwork">Delete workout</button>`);
+    w.ex.map((e, j) => `<button class="row ${joined(w.ex, j)}" data-w="exercise" data-n="${esc(e.n)}"><span>${esc(e.n)}<small>${setsText(e)}</small>${e.note ? `<small>${esc(e.note)}</small>` : ''}${rec[j] ? `<small class="pr">PR: ${rec[j].join(', ')}</small>` : ''}</span></button>`).join('') +
+    `<button class="go" data-w="again">Do this workout again</button><div class="two"><button class="link" data-w="editwork">Edit</button><button class="link" data-w="sharework">Share</button><button class="link" data-w="astpl">Save as template</button><button class="link" data-w="delwork">Delete</button></div>`);
 }
-function tplSheet(i) {
-  const x = S.tpl[i], l = S.work.find(w => same(w.n, x.n)); cur = { ti: i };
-  open(head(x.n) + `<p class="none">${l ? 'Last done ' + ago(l.id) : 'Not done yet'}</p>` + x.ex.map((e, j) => { const p = lastTime(e.n); return `<div class="row ${joined(x.ex, j)}"><span>${e.sets} × ${esc(e.n)}<small>${p ? 'Last: ' + p.e.sets.map(s => setText(s, p.e.t)).join(', ') : 'No history yet'}</small></span></div>`; }).join('') +
-    `<button class="go" data-w="start">Start workout</button><button class="link" data-w="edittpl">Edit template</button>`);
-}
-function tplEdit() {
-  const { t, ti } = cur, y = $('shade').hidden ? 0 : $('sheet').scrollTop;
-  open(head(ti == null ? 'New template' : 'Edit template') + `<label for="tn">Name</label><input id="tn" maxlength="60" value="${esc(t.n)}" placeholder="Push Day">` +
-    t.ex.map((e, i) => `<div class="tx ${joined(t.ex, i)}"><b>${esc(e.n)}</b><div class="tools"><button class="plus" data-w="sets" data-i="${i}" data-j="-1" aria-label="Fewer sets of ${esc(e.n)}">${ic('M5 12h14', 18)}</button><span>${plural(e.sets, 'set')}</span><button class="plus" data-w="sets" data-i="${i}" data-j="1" aria-label="More sets of ${esc(e.n)}">${ic(PLUS, 18)}</button><button class="plus" data-w="up" data-i="${i}" aria-label="Move ${esc(e.n)} up" ${i ? '' : 'disabled'}>${ic('M12 19V5M6 11l6-6 6 6', 18)}</button><button class="plus" data-w="drop" data-i="${i}" aria-label="Remove ${esc(e.n)}">${ic('M6 6l12 12M18 6L6 18', 18)}</button></div>${i < t.ex.length - 1 ? `<button class="mini" data-w="join" data-i="${i}" aria-pressed="${!!e.j}">${e.j ? 'Superset with next: on' : 'Superset with next: off'}</button>` : ''}</div>`).join('') +
-    `<button class="wide" data-w="addex">${ic(PLUS, 20)}Add exercise</button><button class="go" data-w="savetpl">Save template</button>${ti == null ? '' : '<button class="link" data-w="deltpl">Delete template</button>'}`);
+const counted = l => Math.max(1, l.filter(s => s !== 'W').length);
+const shape = (ex, type) => ex.map(e => ({ n: e.n, ...(e.j ? { j: 1 } : {}), sets: counted(e.sets.map(s => s[type])) }));
+
+/* ---------- templates ---------- */
+function tplSheet(i, keep) {
+  const x = S.tpl[i], l = S.work.find(w => same(w.n, x.n)); if (!keep) cur = { ti: i, off: new Set() };
+  const y = keep ? $('sheet').scrollTop : 0, k = x.ex.length - cur.off.size;
+  open(head(x.n) + `<p class="none">${l ? 'Last done ' + ago(l.id) : 'Not done yet'}. Tap an exercise to leave it out today.</p>` + x.ex.map((e, j) => { const p = lastTime(e.n), on = !cur.off.has(j); return `<button class="row pickrow ${joined(x.ex, j)}" data-w="leave" data-i="${j}" aria-pressed="${on}"><span>${e.sets} × ${esc(e.n)}<small>${p ? 'Last: ' + setsText(p.e) : 'No history yet'}</small></span><i>${on ? ic('M5 12l5 5 9-10', 18) : ''}</i></button>`; }).join('') +
+    `<button class="go stick" data-w="start">${!k ? 'Start and choose exercises' : k < x.ex.length ? `Start with ${k} of ${x.ex.length}` : 'Start workout'}</button><button class="link" data-w="edittpl">Edit template</button>`);
   $('sheet').scrollTop = y;
 }
-let found = [];
-function exList(q) {
-  q = q.trim(); found = exNames().filter(x => x.toLowerCase().includes(q.toLowerCase()));
-  const fresh = q && !found.some(x => same(x, q)); if (fresh) found.unshift(q.slice(0, 60));
-  return found.map((x, i) => `<button class="row" data-w="pickex" data-i="${i}"><span>${fresh && !i ? 'Add “' + esc(x) + '”' : esc(x)}</span></button>`).join('') || '<p class="none" style="padding-top:16px">Type an exercise name to add it</p>';
+function tplEdit() {
+  const { t, ti } = cur, y = $('shade').hidden ? 0 : $('sheet').scrollTop, tool = (a, i, d, l, off = '', j = '') => `<button class="plus" data-w="${a}" data-i="${i}" data-j="${j}" aria-label="${l} ${esc(t.ex[i].n)}" ${off}>${ic(d, 18)}</button>`;
+  open(head(ti == null ? 'New template' : 'Edit template') + `<label for="tn">Name</label><input id="tn" maxlength="60" value="${esc(t.n)}" placeholder="Push Day"><label for="tf">Folder (optional)</label><input id="tf" maxlength="30" value="${esc(t.f || '')}">` +
+    t.ex.map((e, i) => `<div class="tx ${joined(t.ex, i)}"><b>${esc(e.n)}</b><div class="tools">${tool('sets', i, 'M5 12h14', 'Fewer sets of', '', -1)}<span>${plural(e.sets, 'set')}</span>${tool('sets', i, PLUS, 'More sets of', '', 1)}${tool('up', i, 'M12 19V5M6 11l6-6 6 6', 'Move up', i ? '' : 'disabled')}${tool('drop', i, 'M6 6l12 12M18 6L6 18', 'Remove')}</div>${i < t.ex.length - 1 ? `<button class="mini" data-w="join" data-i="${i}" aria-pressed="${!!e.j}">Superset with next: ${e.j ? 'on' : 'off'}</button>` : ''}</div>`).join('') +
+    `<button class="wide" data-w="addex">${ic(PLUS, 20)}Add exercises</button><button class="go" data-w="savetpl">Save template</button>${ti == null ? '' : '<div class="two"><button class="link" data-w="copytpl">Duplicate</button><button class="link" data-w="deltpl">Delete</button></div>'}`);
+  $('sheet').scrollTop = y;
 }
-const exSheet = () => open(head('Add exercise') + `<input id="eq" type="search" maxlength="60" placeholder="Search or type a new one" aria-label="Exercise name"><div id="eres">${exList('')}</div>`);
 
-/* The workout in progress. A set is [lb, reps, done]; null means not typed yet, so last time's number is shown in grey and used. */
-const prior = (e, j) => { const p = lastTime(e.n, S.live.of)?.e.sets; return p ? p[Math.min(j, p.length - 1)] : null; };
-function begin(name, ex) {
+/* ---------- choosing exercises: pick several at once, or one when replacing ---------- */
+let found = [], chosen = [];
+function exList(q, part) {
+  q = q.trim(); found = findEx(q, part);
+  return found.map((x, i) => { const on = chosen.includes(x); return `<button class="row pickrow" data-w="pickex" data-i="${i}" ${cur.swap == null ? `aria-pressed="${on}"` : ''}><span>${esc(x)}<small>${partOf(x)}</small></span>${cur.swap == null ? `<i>${on ? ic('M5 12l5 5 9-10', 18) : ''}</i>` : next}</button>`; }).join('') +
+    (found.some(x => same(x, q)) ? '' : `<button class="wide" data-w="newex">${ic(PLUS, 20)}${q ? 'Create “' + esc(q) + '”' : 'Create an exercise'}</button>`);
+}
+const addLabel = () => chosen.length ? 'Add ' + plural(chosen.length, 'exercise') : 'Choose exercises above';
+function exSheet(keep) {
+  if (!keep) chosen = [];
+  open(head(cur.swap == null ? 'Add exercises' : 'Replace with') + `<input id="eq" type="search" maxlength="60" placeholder="Search exercises" aria-label="Search exercises">${partPick('ep')}<div id="eres">${exList('', '')}</div>${cur.swap == null ? `<button class="go stick" data-w="addpicked" ${chosen.length ? '' : 'disabled'}>${addLabel()}</button>` : ''}`);
+}
+const liveEx = name => { const l = lastTime(name)?.e, t = typeOf(name); return { n: name, ...(t ? { t } : {}), ...(l?.note ? { note: l.note } : {}) }; };
+const blanks = k => Array.from({ length: k }, () => [null, null, 0, '', 0]);
+
+/* ---------- the workout in progress ----------
+   A set is [lb, reps, done, type, rpe]; null means not typed yet, so last time's number is shown in grey and used. */
+const packed = s => s[3] || s[4] ? [s[0] || 0, s[1], s[3] || '', s[4] || 0] : [s[0] || 0, s[1]];
+const doneSets = e => ({ ...e, sets: e.sets.filter(s => s[2] && s[1] > 0).map(packed) });
+function prior(e, j) { // the matching set last time: warm-ups line up with warm-ups, working sets with working sets
+  const w = e.sets[j][3] === 'W', p = lastTime(e.n, S.live.of)?.e.sets.filter(s => (s[2] === 'W') === w); if (!p?.length) return null;
+  return p[Math.min(e.sets.slice(0, j).filter(s => (s[3] === 'W') === w).length, p.length - 1)];
+}
+function begin(name, ex, tp) {
   if (S.live) { close(); return toast('Finish or discard your current workout first.'); }
-  S.live = { n: name, at: Date.now(), last: 0, rest: 0, ex: ex.map(e => ({ n: e.n, ...(isTimed(e.n) ? { t: 1 } : {}), ...(e.j ? { j: 1 } : {}), ...(lastTime(e.n)?.e.note ? { note: lastTime(e.n).e.note } : {}), sets: Array.from({ length: e.sets }, () => [null, null, 0]) })) };
-  $('toast').hidden = true; page = 'live'; tab = 'Workout'; close(); draw(); flush();
+  S.live = { n: name, at: Date.now(), last: 0, rest: 0, len: 0, ...(tp ? { tp } : {}), ex: ex.map(e => ({ ...liveEx(e.n), ...(e.j ? { j: 1 } : {}), sets: blanks(e.sets) })) };
+  $('toast').hidden = true; page = 'live'; tab = 'Workout'; close(); draw(); flush(); tick();
 }
 function liveScreen() {
-  const L = S.live, b = L.ex.map(e => bests(e.n, L.of));
-  return `<div class="top live"><div class="mh"><button class="backb" data-w="home" aria-label="Back to workouts">${ic('M15 5l-7 7 7 7', 20)}</button><div style="flex:1"><h1>${esc(L.n)}</h1><p id="el">${L.of ? 'Editing ' + shortDate(L.of) : ''}</p></div><button class="fin" data-w="finish">${L.of ? 'Save' : 'Finish'}</button></div><div id="rest" hidden><span></span><button data-w="more">+30 sec</button><button data-w="skip">Skip</button></div></div>` +
+  const L = S.live;
+  return `<div class="top live"><div class="mh"><button class="backb" data-w="home" aria-label="Back to workouts">${ic('M15 5l-7 7 7 7', 20)}</button><div style="flex:1"><h1>${esc(L.n)}</h1><p id="el">${L.of ? 'Editing ' + shortDate(L.of) : clock(Date.now() - L.at)}</p></div>${L.of ? '' : `<button class="backb" data-w="timer" aria-label="Rest timer">${ic('M12 8v5l3 2M12 5a8 8 0 1 0 0 16 8 8 0 0 0 0-16M10 2h4', 24)}</button>`}<button class="fin" data-w="finish">${L.of ? 'Save' : 'Finish'}</button></div><div id="rest" hidden><span></span><button data-w="more" data-j="-15" aria-label="15 seconds less">−15</button><button data-w="more" data-j="15" aria-label="15 seconds more">+15</button><button data-w="skip">Skip</button><i><u></u></i></div></div>` +
     L.ex.map((e, i) => {
-      const r = broke(b[i], { ...e, sets: e.sets.filter(s => s[2]) });
-      return `<section class="${joined(L.ex, i)}"><div class="mh"><button class="nm" data-w="exopt" data-i="${i}" aria-label="Options for ${esc(e.n)}">${esc(e.n)}${e.note ? `<small>${esc(e.note)}</small>` : ''}${r.length ? `<small class="pr">PR: ${r.join(', ')}</small>` : ''}</button><button class="plus" data-w="exopt" data-i="${i}" aria-label="Options for ${esc(e.n)}">${ic('M5 12h.01M12 12h.01M19 12h.01', 20)}</button></div><div class="set hd"><span>Set</span><span>Last time</span><span>lb</span><span>${e.t ? 'Sec' : 'Reps'}</span><span></span></div>` +
-        e.sets.map((s, j) => { const p = prior(e, j), box = (k, l) => `<input data-set="${i}" data-j="${j}" data-k="${k}" inputmode="decimal" autocomplete="off" aria-label="${l}, set ${j + 1} of ${esc(e.n)}" value="${s[k] == null ? '' : lb(s[k])}" placeholder="${p ? lb(p[k]) : ''}">`; return `<div class="set ${s[2] ? 'done' : ''}"><b>${j + 1}</b><span>${p ? setText(p, e.t).replace(' lb', '') : '–'}</span>${box(0, 'Weight')}${box(1, e.t ? 'Seconds' : 'Reps')}<button data-w="check" data-i="${i}" data-j="${j}" aria-pressed="${!!s[2]}" aria-label="Set ${j + 1} of ${esc(e.n)} done">${ic('M5 12l5 5 9-10', 20)}</button></div>`; }).join('') + `<button class="mini" data-w="addset" data-i="${i}">Add set</button></section>`;
-    }).join('') + `<section><button class="wide" data-w="addex">${ic(PLUS, 20)}Add exercise</button></section>`;
+      const r = broke(bests(e.n, L.of), doneSets(e)), [ua, ub] = e.t === 2 ? ['mi', 'Min'] : ['lb', e.t ? 'Sec' : 'Reps']; let k = 0;
+      return `<section class="${joined(L.ex, i)}"><div class="mh"><button class="nm" data-w="exopt" data-i="${i}" aria-label="Options for ${esc(e.n)}">${esc(e.n)}${e.note ? `<small>${esc(e.note)}</small>` : ''}${r.length ? `<small class="pr">PR: ${r.join(', ')}</small>` : ''}</button><button class="plus" data-w="exopt" data-i="${i}" aria-label="Options for ${esc(e.n)}">${ic('M5 12h.01M12 12h.01M19 12h.01', 20)}</button></div><div class="set hd"><span>Set</span><span>Last time</span><span>${ua}</span><span>${ub}</span><span></span></div>` +
+        e.sets.map((s, j) => {
+          const p = prior(e, j), tag = s[3] || ++k, box = (x, l) => `<input data-set="${i}" data-j="${j}" data-k="${x}" inputmode="decimal" autocomplete="off" aria-label="${l}, set ${j + 1} of ${esc(e.n)}" value="${s[x] == null ? '' : lb(s[x])}" placeholder="${p ? lb(p[x]) : ''}">`;
+          return `<div class="set ${s[2] ? 'done' : ''}"><button class="tag" data-w="setopt" data-i="${i}" data-j="${j}" aria-label="Set ${j + 1} of ${esc(e.n)}: type, RPE or remove">${tag}${s[4] ? `<small>@${s[4]}</small>` : ''}</button><span>${p ? baseText(p, e.t).replace(' lb', '') + (p[3] ? ' @' + p[3] : '') : '–'}</span>${box(0, ua === 'mi' ? 'Miles' : 'Weight')}${box(1, ub)}<button class="ok" data-w="check" data-i="${i}" data-j="${j}" aria-pressed="${!!s[2]}" aria-label="Set ${j + 1} of ${esc(e.n)} done">${ic('M5 12l5 5 9-10', 20)}</button></div>`;
+        }).join('') + `<button class="mini" data-w="addset" data-i="${i}">Add set</button></section>`;
+    }).join('') + `<section><button class="wide" data-w="addex">${ic(PLUS, 20)}Add exercises</button><button class="link" data-w="finish">${L.of ? 'Save changes' : 'Finish workout'}</button></section>`;
+}
+function exOptions(i) {
+  const L = S.live, e = L.ex[i], end = i === L.ex.length - 1, row = (a, t, s = '') => `<button class="row" data-w="${a}" data-n="${esc(e.n)}"><span>${t}${s ? `<small>${s}</small>` : ''}</span></button>`; cur = { i };
+  open(head(e.n) + `<label for="nt">Note</label><input id="nt" maxlength="300" value="${esc(e.note || '')}"><label for="er">Rest timer for this exercise</label><select id="er">${options([['', `Usual (${S.opt.rest ? clock(S.opt.rest * 1000) : 'off'})`], ...RESTS], infoOf(e.n).rest ?? '')}</select><div style="margin-top:14px">` +
+    row('swap', 'Replace exercise') + (e.t ? '' : row('warm', 'Add warm-up sets', 'Three lighter sets worked out from your weight') + row('plates', 'Plate calculator')) + (end ? '' : row('livejoin', `Superset with next: ${e.j ? 'on' : 'off'}`)) + (i ? row('liveup', 'Move up') : '') + (end ? '' : row('livedown', 'Move down')) + row('exercise', 'Records, charts and history') + row('dropex', 'Remove exercise') + '</div>');
+}
+function setOptions(i, j) {
+  const s = S.live.ex[i].sets[j], chip = (a, v, t, on) => `<button data-w="${a}" data-n="${v}" aria-pressed="${on}">${t}</button>`; cur = { i, j };
+  open(head('Set ' + (j + 1)) + `<p class="none">${esc(S.live.ex[i].n)}</p><h3>Type</h3><div class="chips">${[['', 'Normal'], ['W', 'Warm-up'], ['D', 'Drop set'], ['F', 'To failure']].map(([v, t]) => chip('settype', v, t, (s[3] || '') === v)).join('')}</div><h3>RPE, how hard it felt</h3><div class="chips">${[0, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10].map(v => chip('setrpe', v, v || 'None', (s[4] || 0) === v)).join('')}</div><p class="none" style="padding-top:10px">10 means nothing left. 8 means about 2 more reps were possible.</p><button class="link" data-w="dropset">Remove this set</button>`);
+}
+function warmUp(i) {
+  const e = S.live.ex[i], j = e.sets.findIndex(s => s[3] !== 'W'), w = j < 0 ? 0 : e.sets[j][0] ?? prior(e, j)?.[0] ?? 0;
+  if (!w) { close(); return toast('Enter your working weight first.'); }
+  const least = /barbell/i.test(e.n) ? S.opt.bar : 5, l = [];
+  for (const [p, r] of [[.4, 8], [.6, 5], [.8, 3]]) { const x = Math.max(least, Math.round(w * p / 5) * 5); if (x < w && !l.some(y => y[0] === x)) l.push([x, r, 0, 'W', 0]); }
+  if (!l.length) { close(); return toast('That weight is too light to need warm-ups.'); }
+  commit(plural(l.length, 'warm-up set') + ' added', () => { e.sets = [...l, ...e.sets.filter(s => s[3] !== 'W' || s[2])]; });
+}
+const PLATES = [45, 35, 25, 10, 5, 2.5];
+function plateText() {
+  const w = num($('pw').value), bar = +$('pb').value; if (!w) return 'Enter a weight';
+  if (w < bar) return `That is less than the ${bar} lb bar`;
+  let r = (w - bar) / 2 + 1e-6; const l = [];
+  for (const p of PLATES) { const k = Math.floor(r / p); if (k) l.push(k > 1 ? `${k} × ${p}` : `${p}`); r -= k * p; }
+  const off = Math.round(r * 200) / 100;
+  return `${l.length ? 'Each side: ' + l.join(' + ') : 'Just the bar'}${off >= .5 ? `. Closest you can load is ${lb(w - off)} lb` : ''}`;
+}
+function plateSheet(i) {
+  const e = S.live.ex[i], j = Math.max(0, e.sets.findIndex(s => !s[2])), w = e.sets[j]?.[0] ?? (e.sets[j] && prior(e, j)?.[0]) ?? '';
+  open(head('Plate calculator') + `<div class="two"><div><label for="pw">Total weight (lb)</label><input id="pw" inputmode="decimal" value="${w === '' ? '' : lb(half(w))}"></div><div><label for="pb">Bar (lb)</label><select id="pb">${options([[45, '45'], [35, '35'], [25, '25'], [15, '15'], [0, 'No bar']], S.opt.bar)}</select></div></div><p id="po" class="big" role="status"></p>`);
+  $('po').textContent = plateText();
 }
 function flush() { clearTimeout(typing); typing = 0; save().then(ok => ok || toast('Could not save. Phone storage may be full or blocked.')); }
 function typeSet({ set, j, k }, v) {
   S.live.ex[set].sets[j][k] = v.trim() === '' ? null : num(v);
   $('toast').hidden = true; clearTimeout(typing); typing = setTimeout(flush, 400);
 }
+function startRest(sec) { S.live.len = sec * 1000; S.live.rest = Date.now() + S.live.len; wakeAudio(); tick(); }
 function tick() {
-  const L = S?.live; if (!L) return;
-  if (L.rest && Date.now() >= L.rest) { if (Date.now() - L.rest < 5000) beep(); L.rest = 0; flush(); }
-  if (tab !== 'Workout' || page !== 'live' || !$('rest')) return;
-  if (!L.of) $('el').textContent = clock(Date.now() - L.at);
+  const L = S?.live, now = Date.now();
+  if (L?.rest && now >= L.rest) { if (now - L.rest < 5000) beep(); L.rest = 0; flush(); }
+  stayOn(!!L?.rest && S.opt.awake && !document.hidden);
+  const live = tab === 'Workout' && page === 'live', m = $('mini');
+  m.hidden = !L || live;
+  if (!L) return;
+  const rest = L.rest ? 'Rest ' + clock(L.rest - now) : '';
+  if (!live) { m.innerHTML = `<span>${esc(L.n)}</span><b>${L.of ? 'Editing' : rest || clock(now - L.at)}</b>`; return; }
+  if (!$('rest')) return;
+  if (!L.of) $('el').textContent = clock(now - L.at);
   $('rest').hidden = !L.rest;
-  if (L.rest) $('rest').firstChild.textContent = 'Rest ' + clock(L.rest - Date.now());
+  if (L.rest) { $('rest').firstChild.textContent = rest; $('rest').querySelector('u').style.width = Math.min(100, (L.rest - now) / (L.len || 1) * 100) + '%'; }
+}
+function stayOn(want) { // keeps the screen on while you rest, so the timer can beep
+  if (want && !awake && navigator.wakeLock) { awake = 'asking'; navigator.wakeLock.request('screen').then(l => { awake = l; l.addEventListener('release', () => { if (awake === l) awake = null; }); }, () => { awake = 'refused'; }); }
+  else if (!want && awake && awake !== 'asking') { const l = awake; awake = null; l.release?.(); }
 }
 function beep() {
-  if (!audio) return;
-  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
-  o.frequency.value = 880; g.gain.setValueAtTime(.25, t); g.gain.exponentialRampToValueAtTime(.001, t + .7);
-  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .7);
+  if (!audio || !S.opt.sound) return;
+  for (const at of [0, .35]) {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
+    o.frequency.value = 880; g.gain.setValueAtTime(.3, t); g.gain.exponentialRampToValueAtTime(.001, t + .3);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .3);
+  }
 }
 function wakeAudio() { // iOS only allows sound that was set up by a tap; 'ambient' keeps your music playing
   try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; audio ??= new AudioContext(); audio.resume(); } catch {}
@@ -588,88 +749,176 @@ function check(i, j) {
   else {
     const v = s[1] ?? p?.[1];
     if (!v) return $('main').querySelector(`[data-set="${i}"][data-j="${j}"][data-k="1"]`).focus();
-    const b = bests(e.n, L.of), done = () => broke(b, { ...e, sets: e.sets.filter(x => x[2]) }), had = done();
+    const b = bests(e.n, L.of), had = broke(b, doneSets(e));
     s[0] ??= p?.[0] ?? 0; s[1] = v; s[2] = 1;
-    const now = done().filter(x => !had.includes(x));
+    const now = broke(b, doneSets(e)).filter(x => !had.includes(x));
     if (now.length) toast(`New record for ${e.n}: ${now.join(', ').toLowerCase()}`);
-    if (!L.of) { L.last = Date.now(); if (!e.j || i === L.ex.length - 1) { L.rest = L.last + 120000; wakeAudio(); } }
+    if (!L.of) { L.last = Date.now(); if ((!e.j || i === L.ex.length - 1) && restFor(e.n)) startRest(restFor(e.n)); }
   }
   draw(true); flush();
 }
+function timerSheet() {
+  open(head('Rest timer') + `<div class="chips">${[30, 60, 90, 120, 180, 300].map(s => `<button data-w="rest" data-i="${s}">${clock(s * 1000)}</button>`).join('')}</div><p class="none" style="padding-top:14px">After each set the timer starts by itself at ${S.opt.rest ? clock(S.opt.rest * 1000) : '0:00 (off)'}. Change that in Workout settings, or for one exercise from its menu.</p>`);
+}
+function settingsSheet() {
+  open(head('Workout settings') + `<label for="sr">Rest timer after each set</label><select id="sr" data-opt="rest">${options(RESTS, S.opt.rest)}</select><label for="sb">Usual bar weight (lb)</label><select id="sb" data-opt="bar">${options([45, 35, 25, 15], S.opt.bar)}</select><label class="tick"><input type="checkbox" data-opt="sound" ${S.opt.sound ? 'checked' : ''}>Beep when rest is over</label><label class="tick"><input type="checkbox" data-opt="awake" ${S.opt.awake ? 'checked' : ''}>Keep the screen on while resting</label><button class="wide" data-w="csv" style="margin-top:20px">Export workouts as a spreadsheet (CSV)</button>`);
+}
+
+/* ---------- finishing ---------- */
+const sameShape = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function finishSheet() {
-  const L = S.live, sets = L.ex.flatMap(e => e.sets), k = sets.filter(s => s[2]).length;
-  open(head(L.of ? 'Save changes?' : 'Finish workout?') + `<p class="none">${k} of ${plural(sets.length, 'set')} checked off.${k < sets.length ? ' Unchecked sets are left out.' : ''}</p>${k ? `<form id="finf"><label for="wn">Name</label><input id="wn" required maxlength="60" value="${esc(L.n)}"><button class="go" type="submit">${L.of ? 'Save changes' : 'Finish workout'}</button></form>` : ''}<button class="link" data-w="discard">${L.of ? 'Discard changes' : 'Discard workout'}</button>`);
+  const L = S.live, sets = L.ex.flatMap(e => e.sets), k = sets.filter(s => s[2] && s[1] > 0).length, old = S.work.find(w => w.id === L.of), t = S.tpl.find(x => same(x.n, L.tp || ''));
+  const now = Date.now(), end = L.last && now - L.last > 18e5 ? L.last : now; // forgot to press Finish: stop the clock at the last set
+  const ask = L.of ? '' : t ? (sameShape(shape(L.ex, 3), t.ex.map(e => ({ n: e.n, ...(e.j ? { j: 1 } : {}), sets: e.sets }))) ? '' : `Update the “${t.n}” template with today's changes`) : 'Also save this as a template';
+  open(head(L.of ? 'Save changes?' : 'Finish workout?') + `<p class="none">${k} of ${plural(sets.length, 'set')} checked off.${k < sets.length ? ' Unchecked sets are left out.' : ''}</p>${k ? `<form id="finf"><label for="wn">Name</label><input id="wn" required maxlength="60" value="${esc(L.n)}"><label for="wo">Note (optional)</label><input id="wo" maxlength="300" value="${esc(old?.note || '')}"><div class="two when2"><div><label for="wd">Started</label><input id="wd" type="datetime-local" required value="${(L.of || stamp(new Date(L.at))).slice(0, 16)}"></div><div><label for="wm">Minutes</label><input id="wm" inputmode="numeric" value="${L.of ? old?.min || '' : Math.max(1, Math.round((end - L.at) / 60000))}"></div></div>${ask ? `<label class="tick"><input type="checkbox" id="wt2">${esc(ask)}</label>` : ''}<button class="go" type="submit">${L.of ? 'Save changes' : 'Finish workout'}</button></form>` : ''}<button class="link" data-w="discard">${L.of ? 'Discard changes' : 'Discard workout'}</button>`);
 }
-function finish(name) {
-  if (!name) return;
-  const L = S.live, old = S.work.find(w => w.id === L.of), now = Date.now();
-  const end = L.last && now - L.last > 18e5 ? L.last : now; // forgot to press Finish: stop the clock at the last set
-  const ex = L.ex.map(e => ({ ...e, sets: e.sets.filter(s => s[2] && s[1] > 0).map(s => [s[0] || 0, s[1]]) })).filter(e => e.sets.length);
-  const w = { id: L.of || stamp(new Date(L.at)), n: name, min: L.of ? old?.min || 0 : Math.max(1, Math.round((end - L.at) / 60000)), ...(old?.note ? { note: old.note } : {}), ex };
+function finish() {
+  const L = S.live, val = i => $(i).value.trim(), name = val('wn'), when = val('wd').slice(0, 16), note = val('wo'), tpl = $('wt2')?.checked; if (!name || !when) return;
+  const was = L.of || stamp(new Date(L.at)), taken = new Set(S.work.map(w => w.id)); let id = was.startsWith(when) ? was : when + ':00';
+  for (let s = 1; id !== L.of && taken.has(id) && s < 60; s++) id = when + ':' + String(s).padStart(2, '0');
+  const w = { id, n: name, min: Math.round(num(val('wm'))), ...(note ? { note } : {}), ex: L.ex.map(doneSets).filter(e => e.sets.length) };
   page = '';
-  commit(L.of ? 'Workout updated' : 'Workout saved', () => { S.work = [w, ...S.work.filter(x => x.id !== w.id)].sort(newest); S.live = null; });
+  commit(L.of ? 'Workout updated' : 'Workout saved', () => {
+    S.work = [w, ...S.work.filter(x => x.id !== L.of)].sort(newest);
+    if (tpl) { const ex = shape(L.ex, 3), t = S.tpl.find(x => same(x.n, L.tp || '')); delete ex.at(-1).j; if (t) t.ex = ex; else S.tpl.push({ n: name, ex }); }
+    S.live = null;
+  });
 }
-function workClick(d, b) {
-  const a = d.w, i = +d.i, j = +d.j, L = S.live;
-  if (a === 'home') { page = ''; every = false; draw(); }
-  else if (a === 'resume') { page = 'live'; draw(); tick(); }
-  else if (a === 'records') { page = 'records'; draw(); }
-  else if (a === 'all') { every = true; draw(true); }
-  else if (a === 'open') workSheet(i);
-  else if (a === 'exercise') exerciseSheet(d.n);
-  else if (a === 'tpl') tplSheet(i);
-  else if (a === 'start') { const x = S.tpl[cur.ti]; begin(x.n, x.ex); tick(); }
-  else if (a === 'empty') { begin('Workout', []); tick(); }
-  else if (a === 'newtpl') { cur = { t: { n: '', ex: [] } }; tplEdit(); }
-  else if (a === 'edittpl') { cur = { ti: cur.ti, t: JSON.parse(JSON.stringify(S.tpl[cur.ti])) }; tplEdit(); }
-  else if (a === 'sets') { const e = cur.t.ex[i]; e.sets = Math.min(20, Math.max(1, e.sets + j)); tplEdit(); }
-  else if (a === 'up') { const x = cur.t.ex; [x[i - 1], x[i]] = [x[i], x[i - 1]]; [x[i - 1].j, x[i].j] = [x[i].j, x[i - 1].j]; tplEdit(); }
-  else if (a === 'drop') { const x = cur.t.ex; if (!x[i].j && x[i - 1]) delete x[i - 1].j; x.splice(i, 1); tplEdit(); }
-  else if (a === 'join') { const e = cur.t.ex[i]; if (e.j) delete e.j; else e.j = 1; tplEdit(); }
-  else if (a === 'savetpl') {
-    const { t, ti } = cur; t.n = t.n.trim();
+function csv() {
+  const q = s => `"${String(s).replace(/"/g, '""')}"`, rows = ['Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE'];
+  for (const w of [...S.work].reverse()) for (const e of w.ex) e.sets.forEach((s, i) => rows.push([w.id.replace('T', ' '), q(w.n), q(w.min ? w.min + 'm' : ''), q(e.n), s[2] || i + 1, e.t === 2 ? 0 : s[0], e.t ? 0 : s[1], e.t === 2 ? s[0] : 0, e.t === 2 ? s[1] * 60 : e.t ? s[1] : 0, q(i ? '' : e.note || ''), q(i ? '' : w.note || ''), s[3] || ''].join(',')));
+  shareFile(new File([rows.join('\n')], `workouts-${today()}.csv`, { type: 'text/csv' }));
+}
+async function shareWork(w) {
+  const t = `${w.n}\n${shortDate(w.id)}${w.min ? `, ${w.min} min` : ''}\n\n${w.ex.map(e => e.n + '\n' + e.sets.map(s => '  ' + setText(s, e.t)).join('\n')).join('\n\n')}`;
+  try { if (navigator.share) return await navigator.share({ text: t }); await navigator.clipboard.writeText(t); close(); toast('Workout copied'); }
+  catch (e) { if (e.name !== 'AbortError') { close(); toast('Could not share this workout.'); } }
+}
+
+const ACTS = {
+  home() { page = ''; every = false; draw(); },
+  resume() { tab = 'Workout'; page = 'live'; draw(); },
+  page(d) { page = d.n; month = today().slice(0, 7); draw(); },
+  month(d) { const [y, m] = month.split('-').map(Number); month = keyOf(new Date(y, m - 1 + +d.i, 1)).slice(0, 7); draw(true); },
+  day(d) { const l = S.work.map((w, i) => [w, i]).filter(([w]) => w.id.startsWith(d.n)); if (l.length === 1) return workSheet(l[0][1]); open(head(shortDate(d.n)) + l.map(([w, i]) => workRow(w, i)).join('')); },
+  all() { every = true; draw(true); },
+  open(d) { workSheet(+d.i); },
+  exercise(d) { exerciseSheet(d.n); },
+  settings: settingsSheet, csv, timer: timerSheet, finish: finishSheet,
+  body(d) { bodySheet(d.n); },
+  delbody(d) { const k = cur.body; commit('Removed', () => { S.body[k] = S.body[k].filter(x => x[0] !== d.n); }); },
+  // templates
+  tpl(d) { tplSheet(+d.i); },
+  leave(d) { const i = +d.i; if (!cur.off.delete(i)) cur.off.add(i); tplSheet(cur.ti, true); },
+  start() { const x = S.tpl[cur.ti], { off } = cur; begin(x.n, x.ex.map((e, i) => ({ ...e, j: e.j && !off.has(i + 1) })).filter((e, i) => !off.has(i)), x.n); },
+  empty() { begin('Workout', []); },
+  newtpl() { cur = { t: { n: '', ex: [] } }; tplEdit(); },
+  edittpl() { cur = { ti: cur.ti, t: JSON.parse(JSON.stringify(S.tpl[cur.ti])) }; tplEdit(); },
+  sets(d) { const e = cur.t.ex[d.i]; e.sets = Math.min(20, Math.max(1, e.sets + +d.j)); tplEdit(); },
+  up(d) { moveUp(cur.t.ex, +d.i); tplEdit(); },
+  drop(d) { dropAt(cur.t.ex, +d.i); tplEdit(); },
+  join(d) { const e = cur.t.ex[d.i]; if (e.j) delete e.j; else e.j = 1; tplEdit(); },
+  savetpl() {
+    const { t, ti } = cur; t.n = t.n.trim(); t.f = (t.f || '').trim(); if (!t.f) delete t.f;
     if (!t.n) return $('tn').focus();
     if (!t.ex.length) return exSheet();
     delete t.ex.at(-1).j;
     commit('Template saved', () => { if (ti == null) S.tpl.push(t); else S.tpl[ti] = t; });
-  }
-  else if (a === 'deltpl') { const { ti } = cur; commit('Deleted ' + S.tpl[ti].n, () => S.tpl.splice(ti, 1)); }
-  else if (a === 'addex') { if ($('shade').hidden) cur = null; exSheet(); }
-  else if (a === 'pickex') {
-    const x = found[i];
-    if (cur?.t) { cur.t.ex.push({ n: x, sets: 2 }); return tplEdit(); }
-    const l = lastTime(x); L.ex.push({ n: x, ...(isTimed(x) ? { t: 1 } : {}), ...(l?.e.note ? { note: l.e.note } : {}), sets: [[null, null, 0], [null, null, 0]] });
+  },
+  copytpl() { const t = JSON.parse(JSON.stringify(cur.t)); t.n = (t.n || 'Template').slice(0, 53) + ' (copy)'; commit('Template duplicated', () => S.tpl.splice(cur.ti + 1, 0, t)); },
+  deltpl() { const { ti } = cur; commit('Deleted ' + S.tpl[ti].n, () => S.tpl.splice(ti, 1)); },
+  // choosing exercises
+  addex() { if ($('shade').hidden) cur = {}; exSheet(); },
+  swap() { cur = { swap: cur.i }; exSheet(); },
+  pickex(d) {
+    const x = found[d.i], k = cur.swap;
+    if (k != null) { const e = S.live.ex[k]; return commit(`Replaced ${e.n}`, () => { S.live.ex[k] = { ...liveEx(x), ...(e.j ? { j: 1 } : {}), sets: blanks(Math.max(1, e.sets.filter(s => s[3] !== 'W').length)) }; }); }
+    const at = chosen.indexOf(x); if (at < 0) chosen.push(x); else chosen.splice(at, 1);
+    const b = $('eres').querySelectorAll('.pickrow')[d.i], go = $('sheet').querySelector('[data-w=addpicked]');
+    b.setAttribute('aria-pressed', at < 0); b.querySelector('i').innerHTML = at < 0 ? ic('M5 12l5 5 9-10', 18) : ''; go.disabled = !chosen.length; go.textContent = addLabel();
+  },
+  addpicked() {
+    if (cur.t) { cur.t.ex.push(...chosen.map(x => ({ n: x, sets: 2 }))); return tplEdit(); }
+    S.live.ex.push(...chosen.map(x => ({ ...liveEx(x), sets: blanks(Math.max(1, Math.min(20, lastTime(x)?.e.sets.filter(s => s[2] !== 'W').length || 2))) })));
     close(); draw(true); flush();
-  }
-  else if (a === 'check') check(i, j);
-  else if (a === 'addset') { L.ex[i].sets.push([null, null, 0]); draw(true); flush(); }
-  else if (a === 'exopt') { const e = L.ex[i]; cur = { i }; open(head(e.n) + `<label for="nt">Note</label><input id="nt" maxlength="300" value="${esc(e.note || '')}"><button class="go" data-w="savenote">Save note</button><button class="link" data-w="exercise" data-n="${esc(e.n)}">Records and history</button>${e.sets.length > 1 ? '<button class="link" data-w="lastset">Remove the last set</button>' : ''}<button class="link" data-w="dropex">Remove exercise</button>`); }
-  else if (a === 'savenote') { const e = L.ex[cur.i], v = $('nt').value.trim(); if (v) e.note = v; else delete e.note; close(); draw(true); flush(); }
-  else if (a === 'lastset') { const k = cur.i; commit('Set removed', () => L.ex[k].sets.pop()); }
-  else if (a === 'dropex') { const k = cur.i; commit('Removed ' + L.ex[k].n, () => { if (!L.ex[k].j && L.ex[k - 1]) delete L.ex[k - 1].j; L.ex.splice(k, 1); }); }
-  else if (a === 'more') { if (L.rest) L.rest += 30000; tick(); flush(); }
-  else if (a === 'skip') { L.rest = 0; tick(); flush(); }
-  else if (a === 'finish') finishSheet();
-  else if (a === 'discard') { page = ''; commit(L.of ? 'Changes discarded' : 'Workout discarded', () => { S.live = null; }); }
-  else if (a === 'editwork') {
-    if (L) { close(); return toast('Finish or discard your current workout first.'); }
+  },
+  newex() {
+    const q = $('shade').hidden ? '' : $('eq')?.value.trim() || ''; cur = { ...($('shade').hidden ? {} : cur), pick: !$('shade').hidden };
+    open(head('Create an exercise') + `<form id="newexf"><label for="xn">Name</label><input id="xn" required maxlength="60" value="${esc(q)}" placeholder="Bench Press (Dumbbell)"><label for="xp">Body part</label><select id="xp">${options(PARTS, q ? partOf(q) : 'Other')}</select><label for="xt">What you track</label><select id="xt">${options([[0, 'Weight and reps'], [1, 'Time'], [2, 'Distance and time']], q ? typeOf(q) : 0)}</select><button class="go" type="submit">Create</button></form>`);
+  },
+  delex() { const k = cur.name; commit('Deleted ' + k, () => { delete S.info[k.trim().toLowerCase()]; }); },
+  // during a workout
+  check(d) { check(+d.i, +d.j); },
+  addset(d) { const e = S.live.ex[d.i]; e.sets.push(blanks(1)[0]); draw(true); flush(); },
+  exopt(d) { exOptions(+d.i); },
+  setopt(d) { setOptions(+d.i, +d.j); },
+  settype(d) { S.live.ex[cur.i].sets[cur.j][3] = d.n; draw(true); flush(); setOptions(cur.i, cur.j); },
+  setrpe(d) { S.live.ex[cur.i].sets[cur.j][4] = +d.n; draw(true); flush(); setOptions(cur.i, cur.j); },
+  dropset() { const { i, j } = cur; commit('Set removed', () => { const e = S.live.ex[i]; e.sets.splice(j, 1); if (!e.sets.length) dropAt(S.live.ex, i); }); },
+  warm() { warmUp(cur.i); },
+  plates() { plateSheet(cur.i); },
+  livejoin() { const e = S.live.ex[cur.i]; if (e.j) delete e.j; else e.j = 1; close(); draw(true); flush(); },
+  liveup() { moveUp(S.live.ex, cur.i); close(); draw(true); flush(); },
+  livedown() { moveUp(S.live.ex, cur.i + 1); close(); draw(true); flush(); },
+  dropex() { const k = cur.i; commit('Removed ' + S.live.ex[k].n, () => dropAt(S.live.ex, k)); },
+  rest(d) { close(); startRest(+d.i); flush(); },
+  more(d) { const L = S.live; if (L.rest) { L.rest += d.j * 1000; L.len = Math.max(L.len, L.rest - Date.now()); } tick(); flush(); },
+  skip() { S.live.rest = 0; tick(); flush(); },
+  discard() { page = ''; commit(S.live.of ? 'Changes discarded' : 'Workout discarded', () => { S.live = null; }); },
+  // finished workouts
+  again() { const w = S.work[cur.i]; begin(w.n, shape(w.ex, 2), S.tpl.some(t => same(t.n, w.n)) ? w.n : ''); },
+  sharework() { shareWork(S.work[cur.i]); },
+  astpl() { const w = S.work[cur.i]; cur = { t: { n: w.n, ex: shape(w.ex, 2) } }; tplEdit(); },
+  editwork() {
+    if (S.live) { close(); return toast('Finish or discard your current workout first.'); }
     const w = S.work[cur.i];
-    S.live = { n: w.n, at: Date.now(), last: 0, rest: 0, of: w.id, ex: w.ex.map(e => ({ ...e, sets: e.sets.map(s => [...s, 1]) })) };
+    S.live = { n: w.n, at: Date.now(), last: 0, rest: 0, len: 0, of: w.id, ex: w.ex.map(e => ({ ...e, sets: e.sets.map(s => [s[0], s[1], 1, s[2] || '', s[3] || 0]) })) };
     $('toast').hidden = true; tab = 'Workout'; page = 'live'; close(); draw(); flush();
-  }
-  else if (a === 'delwork') {
+  },
+  delwork() {
     const w = S.work[cur.i];
-    if (L?.of === w.id) { close(); return toast('You are editing this workout. Save or discard that first.'); }
+    if (S.live?.of === w.id) { close(); return toast('You are editing this workout. Save or discard that first.'); }
     commit('Deleted ' + w.n, () => { S.work = S.work.filter(x => x !== w); });
-  }
-  else if (a === 'import') {
+  },
+  import() {
     const { work, tpl } = cur.next; page = ''; tab = 'Workout';
     commit('Workouts imported', () => {
       const mine = S.work.filter(w => !w.s), ids = new Set(mine.map(w => w.id)); // ones you edited or logged here win
       S.work = [...mine, ...work.filter(w => !ids.has(w.id)).map(w => ({ ...w, s: 1 }))].sort(newest);
       S.tpl.push(...tpl.filter(x => !S.tpl.some(y => same(y.n, x.n))));
     });
+  },
+};
+function workSubmit(id) {
+  const val = i => $(i).value.trim();
+  if (id === 'finf') finish();
+  else if (id === 'bodyf') {
+    const k = cur.body, v = num(val('bv')), d = val('bd') || today(); if (!v) return $('bv').focus();
+    commit('Logged ' + k.toLowerCase(), () => { S.body[k] = [...(S.body[k] || []).filter(x => x[0] !== d), [d, v]].sort((a, b) => a[0] < b[0] ? -1 : 1); });
+  } else if (id === 'newexf') {
+    const name = val('xn'), k = name.toLowerCase(), old = exNames().find(x => same(x, name)); if (!name) return;
+    if (!old) S.info[k] = { ...S.info[k], n: name, p: val('xp'), t: +val('xt') };
+    flush();
+    if (!cur.pick) { close(); draw(true); return toast(old ? 'You already have that exercise.' : 'Created ' + name); }
+    if (cur.swap != null) { found = [old || name]; return ACTS.pickex({ i: 0 }); }
+    if (!chosen.includes(old || name)) chosen.push(old || name);
+    exSheet(true);
   }
+}
+function workInput(el) {
+  const { id, value } = el;
+  if (el.dataset.set) typeSet(el.dataset, value);
+  else if (id === 'eq' || id === 'ep') $('eres').innerHTML = exList($('eq').value, $('ep').value);
+  else if (id === 'rq' || id === 'rp') $('rres').innerHTML = recordList($('rq').value, $('rp').value);
+  else if (id === 'tn') cur.t.n = value;
+  else if (id === 'tf') cur.t.f = value;
+  else if (id === 'pw' || id === 'pb') $('po').textContent = plateText();
+  else if (id === 'ck') { const k = CHARTS[typeOf(cur.name)].find(x => x[0] === value); $('chart').innerHTML = chart(exPoints(cur.name, k[0]), k[2]); }
+  else if (id === 'nt') { const e = S.live.ex[cur.i], v = value.trim(); if (v) e.note = v; else delete e.note; draw(true); clearTimeout(typing); typing = setTimeout(flush, 400); }
+  else if (id === 'er') { const e = S.live.ex[cur.i], k = e.n.trim().toLowerCase(), x = S.info[k] ??= { n: e.n }; if (value === '') delete x.rest; else x.rest = +value; flush(); }
+  else if (el.dataset.opt) { S.opt[el.dataset.opt] = el.type === 'checkbox' ? +el.checked : +value; flush(); draw(true); }
+  else return false;
+  return true;
 }
 
 /* ---------- events ---------- */
@@ -707,12 +956,12 @@ $('phone').addEventListener('click', ev => {
   else if ('restore' in d) restore(cur.next);
   else if ('scan' in d) scanSheet();
   else if ('fix' in d) ownSheet(cur.e.f, cur.code, 'Copy the numbers from the label. The app will remember them for this barcode.');
-  else if (d.w) workClick(d, b);
+  else if (d.w) ACTS[d.w](d);
 });
 $('phone').addEventListener('submit', ev => {
   ev.preventDefault();
   const id = ev.target.id, val = i => $(i).value.trim();
-  if (id === 'finf') return finish(val('wn'));
+  if (['finf', 'bodyf', 'newexf'].includes(id)) return workSubmit(id);
   if (id === 'own') {
     if (!val('on')) return;
     const f = [val('on'), val('os') || '1 serving', num(val('ok')), num(val('op')), num(val('oc')), num(val('of'))];
@@ -742,11 +991,8 @@ $('phone').addEventListener('submit', ev => {
 });
 $('phone').addEventListener('input', ev => {
   const { id, value, dataset } = ev.target;
-  if (dataset.set) typeSet(dataset, value);
-  else if (id === 'eq') $('eres').innerHTML = exList(value);
-  else if (id === 'rq') $('rres').innerHTML = recordList(value);
-  else if (id === 'tn') cur.t.n = value;
-  else if (id === 'q') $('res').innerHTML = foodList(value);
+  if (workInput(ev.target)) return;
+  if (id === 'q') $('res').innerHTML = foodList(value);
   else if (id === 'qty') { cur.e.q = num(value); syncWeight(); calc(); }
   else if (id === 'wt') { cur.e.q = Math.round(num(value) / weigh(cur.e.f).w * 10000) / 10000; $('qty').value = Math.round(cur.e.q * 100) / 100; calc(); }
   else if (dataset.goal && num(value) > 0) { $('toast').hidden = true; S.goal[dataset.goal] = num(value); save().then(ok => ok || toast('Could not save.')); }
@@ -775,6 +1021,7 @@ if (channel) channel.onmessage = async () => {
   try { S = clean(legacy ? JSON.parse(localStorage.getItem(KEY)) : await readData()); if (!S.live && page === 'live') page = ''; close(); draw(true); } catch {}
 };
 
+$('nav').insertAdjacentHTML('beforebegin', '<button id="mini" data-w="resume" hidden></button>');
 load().then(ok => {
   if (ok) return draw();
   $('main').innerHTML = '<div class="top"><h1>Could not open your data</h1><p>It should still be on your phone. Fully close the app, then open it again.</p></div>';

@@ -76,10 +76,26 @@ nav{padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}
 .live{position:sticky;top:0;z-index:1;padding-bottom:12px}.live h1{font-size:22px}.live p{min-height:22px;font-variant-numeric:tabular-nums}
 .fin{background:var(--btn);color:#fff;border-radius:12px;padding:0 18px;font-weight:700}
 #rest{display:flex;align-items:center;gap:18px;font-weight:700;margin-top:4px}#rest span{flex:1;font-size:20px;font-variant-numeric:tabular-nums}
-.set{display:grid;grid-template-columns:24px minmax(0,1fr) 76px 64px 44px;gap:8px;align-items:center;padding:4px 0}
+.set{display:grid;grid-template-columns:36px minmax(0,1fr) 76px 64px 44px;gap:8px;align-items:center;padding:4px 0}
 .set input{margin:0;height:44px;padding:0 6px;text-align:center}.set span{color:var(--soft);font-size:15px}.set.hd{font-size:14px;padding-top:8px}.set.hd span:nth-child(n+3){text-align:center;font-size:14px}
-.set button{display:grid;place-items:center;border-radius:12px;background:var(--field);color:var(--soft)}.set.done button{background:light-dark(#2f7d4a,#3c8f59);color:#fff}
+.set .ok{display:grid;place-items:center;border-radius:12px;background:var(--field);color:var(--soft)}.set.done .ok{background:light-dark(#2f7d4a,#3c8f59);color:#fff}
 .set input::placeholder{color:var(--soft);opacity:.75}
 .mini{color:var(--red);font-weight:600}
 .ss{box-shadow:inset 4px 0 var(--c1)}.ss.alt{box-shadow:inset 4px 0 var(--c2)}.sh{gap:16px}.sh button{flex:none}.row.ss,.tx.ss{padding-left:14px}
 .tx{padding:14px 0 6px;border-bottom:1px solid var(--line)}.tools{display:flex;align-items:center;gap:8px;margin-top:6px}.tools span{min-width:52px;text-align:center}.tools :nth-child(3){margin-right:auto}.tools button:disabled{opacity:.3}
+.set .tag{font-weight:700;text-align:center;border-radius:10px;background:var(--field);color:var(--red)}.set .tag small{display:block;font-size:11px;line-height:1;color:var(--soft)}
+h3{font-size:16px;margin:18px 0 0}
+#mini{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:0 20px;min-height:50px;background:var(--btn);color:#fff}#mini span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}#mini b{font-variant-numeric:tabular-nums;white-space:nowrap}
+#rest{flex-wrap:wrap}#rest i{flex:0 0 100%;height:6px;border-radius:6px;overflow:hidden;background:color-mix(in srgb,currentColor 18%,transparent)}#rest u{display:block;height:100%;background:currentColor;border-radius:6px}#rest button{min-width:44px;text-align:center}
+.pickrow i{flex:none;width:28px;height:28px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center}.pickrow[aria-pressed=true] i{background:var(--btn);border-color:var(--btn);color:#fff}.pickrow[aria-pressed=false] span{color:var(--soft)}#eres .pickrow span{color:var(--ink)}
+.stick{position:sticky;bottom:0;box-shadow:0 34px 0 4px var(--bg)}.when2{grid-template-columns:2.4fr 1fr}.go:disabled{background:var(--field);color:var(--soft)}
+.chips button[aria-pressed=true]{background:var(--btn);color:#fff}
+.tick{display:flex;align-items:center;gap:12px;min-height:44px}.tick input{flex:none;width:24px;height:24px;margin:0;accent-color:var(--btn)}
+.big{font-size:20px;font-weight:700;padding:20px 0 10px}
+.pv{padding-top:12px;color:var(--soft)}.pv b{color:var(--ink);font-size:20px;margin-right:6px}
+#plot{display:block;width:100%;touch-action:pan-y;cursor:crosshair}#plot text{fill:var(--soft);font-size:12px}
+details{margin-top:14px}summary{min-height:44px;display:flex;align-items:center;font-weight:600;color:var(--red);cursor:pointer}
+.reps{display:grid;grid-template-columns:60px 1fr 1fr;gap:8px 12px;font-variant-numeric:tabular-nums}.reps small{color:var(--soft)}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;text-align:center}.cal small{color:var(--soft)}.cal span,.cal button{height:44px;display:grid;place-items:center;border-radius:50%;text-align:center}.cal button{background:var(--btn);color:#fff;font-weight:700}.cal .now{border:2px solid var(--red)}
+.weeks{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;align-items:end;margin-top:14px;text-align:center}.weeks i{display:block;background:var(--red);border-radius:4px 4px 0 0;margin-top:4px}.weeks small{display:block;height:20px;color:var(--soft);font-size:12px;white-space:nowrap;margin:4px -8px 0}
+input[type=date],input[type=datetime-local]{-webkit-appearance:none;appearance:none;padding:0 8px}
