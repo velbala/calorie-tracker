@@ -24,10 +24,11 @@ const shift = (k, by) => { const d = dateOf(k); d.setDate(d.getDate() + by); ret
 const today = () => keyOf(new Date());
 
 /* ---------- saved data ----------
-   {v, goal:{k,p,c,f}, base:[4 names], foods:[own foods], days:{'YYYY-MM-DD':{meals:[{n,c,extra}], log:[{f,m,q}], sup:[{n,d}]}}}
+   {v, goal:{k,p,c,f}, base:[4 names], foods:[own foods], days:{'YYYY-MM-DD':{meals:[{n,c,extra,ph:[photo ids]}], log:[{f,m,q}], sup:[{n,d}]}}}
    A food is [name, serving, calories, protein, carbs, fat]; each log entry keeps its own copy. */
 const text = (v, max) => String(v ?? '').slice(0, max);
 const cleanFood = f => Array.isArray(f) && f[0] ? [text(f[0], 80), text(f[1], 40) || '1 serving', num(f[2]), num(f[3]), num(f[4]), num(f[5])] : null;
+const ids = v => (Array.isArray(v) ? v : []).filter(x => /^[\w-]{1,40}$/.test(x));
 function clean(r) {
   if (!r || typeof r !== 'object' || !r.days || typeof r.days !== 'object') throw new Error('Not a calorie tracker backup');
   const out = { v: 3, goal: { k: 3000, p: 195, c: 335, f: 98 }, base: BASE.map((b, i) => text(r.base?.[i], 30) || b), foods: [], days: {} };
@@ -38,7 +39,7 @@ function clean(r) {
   if (Array.isArray(r.foods)) out.foods = r.foods.map(cleanFood).filter(Boolean);
   for (const [k, d] of Object.entries(r.days)) {
     if (!/^\d{4}-\d\d-\d\d$/.test(k) || !Array.isArray(d?.meals) || !d.meals.length) continue;
-    const meals = d.meals.map(m => ({ n: text(m?.n, 30) || 'Meal', c: Math.min(5, Math.floor(num(m?.c))), ...(m?.extra ? { extra: 1 } : {}) }));
+    const meals = d.meals.map(m => ({ n: text(m?.n, 30) || 'Meal', c: Math.min(5, Math.floor(num(m?.c))), ...(m?.extra ? { extra: 1 } : {}), ...(ids(m?.ph).length ? { ph: ids(m.ph) } : {}) }));
     out.days[k] = {
       meals,
       log: (Array.isArray(d.log) ? d.log : []).map(e => ({ f: cleanFood(e?.f), m: Math.min(meals.length - 1, Math.floor(num(e?.m))), q: num(e?.q) || 1 })).filter(e => e.f),
@@ -47,21 +48,88 @@ function clean(r) {
   }
   return out;
 }
-let S, problem = '';
-function load() {
-  let raw = null;
-  try { raw = localStorage.getItem(KEY); } catch { problem = 'This browser is blocking storage, so nothing will be saved.'; }
-  try { S = clean(raw ? JSON.parse(raw) : { days: {} }); }
+let S, problem = '', db = null, legacy = false;
+
+/* Everything lives in IndexedDB: 'kv' holds the data object, 'photos' holds JPEG bytes by id.
+   'legacy' means IndexedDB is unavailable, so the app falls back to localStorage without photos. */
+const openDB = () => new Promise((ok, no) => {
+  const timer = setTimeout(() => no(new Error('timeout')), 8000);
+  const q = indexedDB.open('calorie-tracker', 1);
+  q.onupgradeneeded = () => { q.result.createObjectStore('kv'); q.result.createObjectStore('photos'); };
+  q.onsuccess = () => { clearTimeout(timer); q.result.onclose = () => { db = null; }; ok(q.result); };
+  q.onerror = () => { clearTimeout(timer); no(q.error); };
+});
+// iOS can drop the connection while the app is in the background, so reconnect and retry once.
+async function tx(stores, mode, fn) {
+  for (let again = false; ; again = true) {
+    try {
+      db ??= await openDB();
+      return await new Promise((ok, no) => {
+        const x = db.transaction(stores, mode), q = fn(x);
+        x.oncomplete = () => ok(q?.result);
+        x.onabort = x.onerror = () => no(x.error || q?.error || new Error('aborted'));
+      });
+    } catch (e) {
+      try { db?.close(); } catch {}
+      db = null;
+      if (again || e?.name === 'QuotaExceededError') throw e;
+    }
+  }
+}
+const readData = () => tx('kv', 'readonly', x => x.objectStore('kv').get('data'));
+const readPhoto = id => tx('photos', 'readonly', x => x.objectStore('photos').get(id));
+const channel = 'BroadcastChannel' in self ? new BroadcastChannel(KEY) : null;
+
+/* A new photo is written in the same transaction as the data that points to it. */
+async function save(photo) {
+  try {
+    if (legacy) localStorage.setItem(KEY, JSON.stringify(S));
+    else await tx(['kv', 'photos'], 'readwrite', x => {
+      if (photo) x.objectStore('photos').put(photo.bytes, photo.id);
+      x.objectStore('kv').put(S, 'data');
+    });
+    channel?.postMessage('saved');
+    return true;
+  } catch { return false; }
+}
+const usedPhotos = data => new Set(Object.values(data.days).flatMap(d => d.meals.flatMap(m => m.ph || [])));
+
+/* Returns false when saved data exists but cannot be opened: the app then refuses to run on an older copy. */
+async function load() {
+  let old = null, moved = null, raw;
+  try { old = localStorage.getItem(KEY); moved = localStorage.getItem(KEY + '-moved'); } catch {}
+  try { raw = await readData(); }
+  catch { if (moved) return false; legacy = true; }
+  if (raw !== undefined) {
+    try { S = clean(raw); }
+    catch {
+      await tx('kv', 'readwrite', x => x.objectStore('kv').put(raw, 'data-unreadable')).catch(() => {});
+      problem = 'Saved data could not be read. Restore a backup from Goals.';
+      S = clean({ days: {} });
+      return true;
+    }
+    // Delete photos nothing points to any more (removed ones are kept until now so Undo works).
+    const used = usedPhotos(S);
+    tx('photos', 'readwrite', x => {
+      const s = x.objectStore('photos'), q = s.getAllKeys();
+      q.onsuccess = () => q.result.forEach(k => { if (!used.has(k)) s.delete(k); });
+    }).catch(() => {});
+    return true;
+  }
+  // First run on this storage: copy the localStorage data across, check it, and leave the original in place.
+  try { S = clean(old ? JSON.parse(old) : { days: {} }); }
   catch {
-    // Keep the unreadable copy, never overwrite it silently.
-    try { localStorage.setItem(KEY + '-unreadable', raw); } catch {}
+    try { localStorage.setItem(KEY + '-unreadable', old); } catch {}
     problem = 'Saved data could not be read. Restore a backup from Goals.';
     S = clean({ days: {} });
   }
-}
-function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(S)); return true; }
-  catch { return false; }
+  if (moved && old) problem = 'Your latest data was missing, so an older copy was loaded. Restore a backup from Goals if you have one.';
+  if (!legacy) {
+    const ok = await save() && JSON.stringify(await readData().catch(() => null)) === JSON.stringify(S);
+    if (ok) try { localStorage.setItem(KEY + '-moved', '1'); } catch {}
+    else legacy = true;
+  }
+  return true;
 }
 
 let tab = 'Today', view = today(), seen = today(), cur = null, meal = 0, timer, back;
@@ -69,15 +137,58 @@ const dayAt = k => S.days[k] ?? { meals: S.base.map((b, c) => ({ n: b, c })), lo
 const sum = (j, l) => l.reduce((a, e) => a + e.f[j] * e.q, 0);
 const kcal = k => sum(2, dayAt(k).log);
 
-/* Every change goes through here: apply, save, redraw, offer undo. */
-function change(msg, fn) {
+/* Every change goes through here: apply, redraw, save, offer undo. */
+async function change(msg, fn, photo) {
   const old = JSON.stringify(S), d = dayAt(view);
   fn(d);
   S.days[view] = d;
-  const ok = save();
   close(); draw(true);
-  toast(ok ? msg : 'Could not save. Phone storage may be full or blocked.', ok && (() => { S = JSON.parse(old); save(); draw(true); }));
+  const ok = await save(photo);
+  if (!ok && photo) { S = JSON.parse(old); draw(true); }
+  toast(ok ? msg : 'Could not save. Phone storage may be full or blocked.', ok && (() => { S = JSON.parse(old); draw(true); save().then(o => o || toast('Could not save.')); }));
 }
+
+/* ---------- photos ---------- */
+const urls = new Map();
+async function photoUrl(id) {
+  if (!urls.has(id)) {
+    const b = await readPhoto(id).catch(() => null);
+    if (!b) return null;
+    if (!urls.has(id)) urls.set(id, URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })));
+  }
+  return urls.get(id);
+}
+function showPhotos(root) {
+  root.querySelectorAll('img[data-ph]').forEach(async im => {
+    const id = im.dataset.ph, u = urls.get(id) ?? await photoUrl(id);
+    if (u) im.src = u; else im.closest('button')?.remove();
+  });
+}
+// Shrinks to 1200 px and re-encodes, which also strips the location a camera stores in the picture.
+async function shrink(file) {
+  const u = URL.createObjectURL(file), im = new Image();
+  try {
+    im.src = u; await im.decode();
+    const k = Math.min(1, 1200 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    const b = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .8));
+    return await b.arrayBuffer();
+  } finally { URL.revokeObjectURL(u); }
+}
+// Made here, not in index.html, so an updated script still works with an older cached page.
+const picker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', hidden: true, id: 'photo' });
+document.body.append(picker);
+picker.addEventListener('change', async e => {
+  const f = e.target.files[0], day = view, m = meal; e.target.value = '';
+  if (!f) return;
+  let bytes;
+  try { bytes = await shrink(f); } catch { return toast('That picture could not be opened.'); }
+  if (view !== day) view = day;
+  const id = crypto.randomUUID();
+  urls.set(id, URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }))); // shown before the save finishes
+  change('Photo added', d => { d.meals[m] = { ...d.meals[m], ph: [...(d.meals[m].ph || []), id] }; }, { id, bytes });
+});
 
 /* ---------- screens ---------- */
 function plate(d) {
@@ -103,6 +214,7 @@ function foodList(q) {
   shown = allFoods().filter(f => f[0].toLowerCase().includes(q));
   return shown.map((f, i) => `<button class="row" data-pick="${i}"><span>${esc(f[0])}<small>${esc(f[1])}</small></span><b>${n(f[2])}</b></button>`).join('') || '<p class="none" style="padding-top:16px">No match. Add it as your own food.</p>';
 }
+const size = b => b < 1e5 ? 'under 0.1 MB' : (b / 1e6).toFixed(1) + ' MB';
 const macros = l => `${n(sum(3, l))} g protein, ${n(sum(4, l))} g carbs, ${n(sum(5, l))} g fat`;
 const SCREENS = {
   Today() {
@@ -112,7 +224,7 @@ const SCREENS = {
       (problem ? `<p class="note"><b>${esc(problem)}</b></p>` : '') +
       d.meals.map((x, m) => {
         const l = d.log.map((e, i) => [e, i]).filter(([e]) => e.m === m), a = l.map(z => z[0]);
-        return `<section><div class="mh"><span class="dot" style="background:var(--c${x.c})"></span><button class="nm" data-meal="${m}" aria-label="Edit ${esc(x.n)}">${esc(x.n)}${a.length ? `<small>${macros(a)}</small>` : ''}</button><b>${n(sum(2, a))}</b><button class="plus" data-add="${m}" aria-label="Add food to ${esc(x.n)}">${ic(PLUS, 20)}</button></div>${l.map(([e, i]) => `<button class="row" data-edit="${i}"><span>${esc(e.f[0])}<small>${e.q} × ${esc(e.f[1])}</small></span><b>${n(e.f[2] * e.q)}</b></button>`).join('') || '<p class="none">Nothing logged yet</p>'}</section>`;
+        return `<section><div class="mh"><span class="dot" style="background:var(--c${x.c})"></span><button class="nm" data-meal="${m}" aria-label="Edit ${esc(x.n)}">${esc(x.n)}${a.length ? `<small>${macros(a)}</small>` : ''}</button><b>${n(sum(2, a))}</b><button class="plus" data-add="${m}" aria-label="Add food to ${esc(x.n)}">${ic(PLUS, 20)}</button></div>${l.map(([e, i]) => `<button class="row" data-edit="${i}"><span>${esc(e.f[0])}<small>${e.q} × ${esc(e.f[1])}</small></span><b>${n(e.f[2] * e.q)}</b></button>`).join('') || (x.ph?.length ? '' : '<p class="none">Nothing logged yet</p>')}${x.ph?.length ? `<div class="pics">${x.ph.map((id, i) => `<button data-photo="${i}" data-of="${m}" aria-label="Photo ${i + 1} of ${esc(x.n)}"><img data-ph="${id}" alt=""></button>`).join('')}</div>` : ''}</section>`;
       }).join('') +
       `<section><button class="wide" data-newmeal>${ic(PLUS, 20)}Add meal</button></section><section><div class="mh"><h2>Supplements</h2></div>${d.sup.map((x, i) => `<button class="row" data-sup="${i}"><span>${esc(x.n)}</span><b>${esc(x.d)}</b></button>`).join('') || '<p class="none">None logged</p>'}<button class="wide" data-newsup style="margin-top:14px">${ic(PLUS, 20)}Log supplement</button></section>`;
   },
@@ -125,13 +237,15 @@ const SCREENS = {
     return `<div class="top"><h1>Foods</h1><p>Tap one to log it</p></div><section><input id="fq" type="search" placeholder="Search foods" aria-label="Search foods"><div id="fres">${foodList('')}</div><button class="wide" data-own style="margin-top:18px">${ic(PLUS, 20)}Add your own food</button></section><p class="note">Built-in nutrition values are approximate. For packaged food, add the numbers on the label.</p>`;
   },
   Goals() {
-    return `<div class="top"><h1>Daily goals</h1><p>These start as examples. Set your own.</p></div><section>${[['k', 'Calories'], ['p', 'Protein (g)'], ['c', 'Carbs (g)'], ['f', 'Fat (g)']].map(([k, t]) => `<label for="g${k}">${t}</label><input id="g${k}" data-goal="${k}" inputmode="numeric" value="${S.goal[k]}">`).join('')}</section><section><h2>Backup</h2><p class="none">Your data lives only on this phone. Deleting the app deletes it, so save a backup now and then.</p><button class="wide" data-export>Save a backup</button><button class="link" data-import>Restore from a backup</button></section>`;
+    return `<div class="top"><h1>Daily goals</h1><p>These start as examples. Set your own.</p></div><section>${[['k', 'Calories'], ['p', 'Protein (g)'], ['c', 'Carbs (g)'], ['f', 'Fat (g)']].map(([k, t]) => `<label for="g${k}">${t}</label><input id="g${k}" data-goal="${k}" inputmode="numeric" value="${S.goal[k]}">`).join('')}</section><section><h2>Backup</h2><p class="none">Your data lives only on this phone. Deleting the app deletes it, so save a backup now and then. Backups include your photos.</p><p class="none" id="used"></p><button class="wide" data-export>Save a backup</button><button class="link" data-import>Restore from a backup</button></section>`;
   },
 };
 function draw(keep) {
   const y = $('main').scrollTop;
   $('main').innerHTML = SCREENS[tab]();
   $('main').scrollTop = keep ? y : 0;
+  showPhotos($('main'));
+  if (tab === 'Goals' && !legacy) navigator.storage?.estimate?.().then(e => { if ($('used')) $('used').textContent = `Using ${size(e.usage)} on this phone with ${usedPhotos(S).size} meal ${usedPhotos(S).size === 1 ? 'photo' : 'photos'}.`; }).catch(() => {});
   const b = t => `<button data-tab="${t}" ${tab === t ? 'aria-current="page"' : ''}>${ic(TABS[t])}${t}</button>`;
   $('nav').innerHTML = b('Today') + b('Week') + `<button id="add" data-add="" aria-label="Add food">${ic(PLUS, 28)}</button>` + b('Foods') + b('Goals');
 }
@@ -150,7 +264,7 @@ function guess() {
 }
 function searchSheet(m) {
   meal = m;
-  open(head('Add to ' + dayAt(view).meals[m].n) + `<input id="q" type="search" placeholder="Search foods" aria-label="Search foods"><div id="res">${foodList('')}</div><button class="go" data-own>Add your own food</button>`);
+  open(head('Add to ' + dayAt(view).meals[m].n) + (legacy ? '' : `<button class="wide" data-snap>${ic('M4 8h3l2-3h6l2 3h3v11H4zM12 10a3 3 0 1 0 0 6 3 3 0 0 0 0-6', 20)}Add a photo</button>`) + `<input id="q" type="search" placeholder="Search foods" aria-label="Search foods"><div id="res">${foodList('')}</div><button class="go" data-own>Add your own food</button>`);
 }
 const isOwn = f => S.foods.some(x => x[0] === f[0] && x[1] === f[1]);
 function portionSheet() {
@@ -185,26 +299,72 @@ function toast(t, undo) {
   timer = setTimeout(() => { $('toast').hidden = true; }, 5000);
 }
 
-/* ---------- backup ---------- */
+/* ---------- backup ----------
+   Line 1 is the data object; each further line is one photo, {id, jpeg}. Reading line by line keeps memory low.
+   Older backups are a single JSON object spread over many lines. */
+const b64 = buf => { const a = new Uint8Array(buf); let s = ''; for (let i = 0; i < a.length; i += 32768) s += String.fromCharCode(...a.subarray(i, i + 32768)); return btoa(s); };
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
+async function* lines(file) {
+  const rd = file.stream().getReader(), dec = new TextDecoder(); let rest = [];
+  for (;;) {
+    const { done, value } = await rd.read();
+    const part = done ? dec.decode() : dec.decode(value, { stream: true }), bits = part.split('\n');
+    for (let i = 0; i < bits.length - 1; i++) { rest.push(bits[i]); yield rest.join(''); rest = []; }
+    rest.push(bits.at(-1));
+    if (done) { if (rest.join('')) yield rest.join(''); return; }
+  }
+}
 async function exportData() {
-  const file = new File([JSON.stringify(S, null, 1)], `calories-backup-${today()}.json`, { type: 'application/json' });
+  toast('Preparing backup');
+  const parts = [JSON.stringify(S) + '\n']; let photos = 0, missed = 0;
+  for (const id of usedPhotos(S)) {
+    const b = await readPhoto(id).catch(() => null);
+    if (b) { parts.push(new Blob([JSON.stringify({ id, jpeg: b64(b) }) + '\n'])); photos++; } else missed++;
+  }
+  const file = new File(parts, `calories-backup-${today()}.json`, { type: 'application/json' }), days = Object.keys(S.days).length;
+  $('toast').hidden = true; cur = { file };
+  open(head('Backup ready') + `<p class="none">${days} ${days === 1 ? 'day' : 'days'} and ${photos} ${photos === 1 ? 'photo' : 'photos'}, ${size(file.size)}.${missed ? ` ${missed} could not be read and are not included.` : ''}</p><button class="go" data-savefile>Save file</button>`);
+}
+async function saveFile(file) {
   if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return; }
+    try { await navigator.share({ files: [file] }); close(); return; }
     catch (e) { if (e.name === 'AbortError') return; }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file); a.download = file.name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  close();
 }
 $('file').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
   try {
-    const next = clean(JSON.parse(await f.text())), days = Object.keys(next.days).length;
-    cur = { next };
-    open(head('Restore backup?') + `<p class="none">It has ${days} ${days === 1 ? 'day' : 'days'}. It replaces everything now in the app.</p><button class="go" data-restore>Replace my data</button>`);
+    let next, multi = false;
+    try { const it = lines(f); const first = (await it.next()).value; await it.return(); next = clean(JSON.parse(first)); multi = true; }
+    catch { next = clean(JSON.parse(await f.text())); }
+    const days = Object.keys(next.days).length, photos = usedPhotos(next).size;
+    cur = { next, file: multi ? f : null };
+    open(head('Restore backup?') + `<p class="none">It has ${days} ${days === 1 ? 'day' : 'days'} and ${photos} ${photos === 1 ? 'photo' : 'photos'}. It replaces everything now in the app.</p><button class="go" data-restore>Replace my data</button>`);
   } catch { toast('That file is not a calorie tracker backup.'); }
 });
+async function restore({ next, file }) {
+  const old = S;
+  $('sheet').querySelector('[data-restore]').disabled = true;
+  try {
+    if (file && !legacy) {
+      const want = usedPhotos(next); let first = true;
+      for await (const l of lines(file)) {
+        if (first) { first = false; continue; }
+        const p = JSON.parse(l);
+        if (want.has(p.id)) { const bytes = unb64(p.jpeg); await tx('photos', 'readwrite', x => x.objectStore('photos').put(bytes, p.id)); }
+      }
+    }
+    S = next;
+    if (!await save()) throw new Error('save');
+  } catch { S = old; close(); draw(true); return toast('Could not restore that backup. Nothing was changed.'); }
+  problem = ''; close(); tab = 'Today'; view = today(); draw();
+  toast('Backup restored', () => { S = old; draw(); save(); });
+}
 
 /* ---------- events ---------- */
 $('phone').addEventListener('click', ev => {
@@ -237,11 +397,15 @@ $('phone').addEventListener('click', ev => {
   else if ('delsup' in d) { const i = cur.i; change('Removed ' + dayAt(view).sup[i].n, x => x.sup.splice(i, 1)); }
   else if ('export' in d) exportData();
   else if ('import' in d) $('file').click();
-  else if ('restore' in d) {
-    const old = S; S = cur.next; const ok = save(); if (!ok) S = old; else problem = '';
-    close(); tab = 'Today'; view = today(); draw();
-    toast(ok ? 'Backup restored' : 'Could not save the backup.', ok && (() => { S = old; save(); draw(); }));
+  else if ('restore' in d) restore(cur);
+  else if ('savefile' in d) saveFile(cur.file);
+  else if ('snap' in d) $('photo').click();
+  else if ('photo' in d) {
+    const m = +d.of, id = dayAt(view).meals[m].ph[d.photo]; cur = { m, id };
+    open(head(dayAt(view).meals[m].n) + `<img class="big" data-ph="${id}" alt="Meal photo"><button class="link" data-delphoto>Remove photo</button>`);
+    showPhotos($('sheet'));
   }
+  else if ('delphoto' in d) { const { m, id } = cur; change('Photo removed', x => { x.meals[m] = { ...x.meals[m], ph: x.meals[m].ph.filter(p => p !== id) }; }); }
 });
 $('phone').addEventListener('submit', ev => {
   ev.preventDefault();
@@ -249,7 +413,7 @@ $('phone').addEventListener('submit', ev => {
   if (id === 'own') {
     if (!val('on')) return;
     const f = [val('on'), val('os') || '1 serving', num(val('ok')), num(val('op')), num(val('oc')), num(val('of'))];
-    S.foods = [f, ...S.foods.filter(x => x[0] !== f[0] || x[1] !== f[1])]; save();
+    S.foods = [f, ...S.foods.filter(x => x[0] !== f[0] || x[1] !== f[1])]; save().then(ok => ok || toast('Could not save.'));
     cur = { e: { f, m: meal, q: 1 } }; if (tab === 'Foods') draw(true); portionSheet();
   } else if (id === 'mealf') {
     const v = val('mn'), m = cur.m; if (!v) return;
@@ -274,23 +438,28 @@ $('phone').addEventListener('input', ev => {
   if (id === 'q') $('res').innerHTML = foodList(value);
   else if (id === 'fq') $('fres').innerHTML = foodList(value);
   else if (id === 'qty') { cur.e.q = num(value); calc(); }
-  else if (dataset.goal && num(value) > 0) { $('toast').hidden = true; S.goal[dataset.goal] = num(value); if (!save()) toast('Could not save.'); }
+  else if (dataset.goal && num(value) > 0) { $('toast').hidden = true; S.goal[dataset.goal] = num(value); save().then(ok => ok || toast('Could not save.')); }
 });
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('shade').hidden) close(); });
 
 /* The app can stay open past midnight: move to the new day when it is next looked at. */
 function rollover() {
   const t = today();
-  if (t === seen || !$('shade').hidden) return;
+  if (!S || t === seen || !$('shade').hidden) return;
   if (view === seen) view = t;
   seen = t;
   if (tab === 'Today' || tab === 'Week') draw(true);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) rollover(); });
 setInterval(rollover, 30000);
-addEventListener('storage', e => { if (e.key === KEY) { load(); close(); draw(true); } });
+if (channel) channel.onmessage = async () => {
+  try { S = clean(legacy ? JSON.parse(localStorage.getItem(KEY)) : await readData()); close(); draw(true); } catch {}
+};
 
-load(); draw();
+load().then(ok => {
+  if (ok) return draw();
+  $('main').innerHTML = '<div class="top"><h1>Could not open your data</h1><p>It should still be on your phone. Fully close the app, then open it again.</p></div>';
+});
 navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
