@@ -24,14 +24,15 @@ const shift = (k, by) => { const d = dateOf(k); d.setDate(d.getDate() + by); ret
 const today = () => keyOf(new Date());
 
 /* ---------- saved data ----------
-   {goal:{k,p,c,f}, base:[4 names], foods:[own foods], days:{'YYYY-MM-DD':{meals:[{n,c,extra}], log:[{f,m,q}], sup:[{n,d}]}}}
+   {v, goal:{k,p,c,f}, base:[4 names], foods:[own foods], days:{'YYYY-MM-DD':{meals:[{n,c,extra}], log:[{f,m,q}], sup:[{n,d}]}}}
    A food is [name, serving, calories, protein, carbs, fat]; each log entry keeps its own copy. */
 const text = (v, max) => String(v ?? '').slice(0, max);
 const cleanFood = f => Array.isArray(f) && f[0] ? [text(f[0], 80), text(f[1], 40) || '1 serving', num(f[2]), num(f[3]), num(f[4]), num(f[5])] : null;
 function clean(r) {
   if (!r || typeof r !== 'object' || !r.days || typeof r.days !== 'object') throw new Error('Not a calorie tracker backup');
-  const out = { goal: { k: 2200, p: 140, c: 240, f: 70 }, base: BASE.map((b, i) => text(r.base?.[i], 30) || b), foods: [], days: {} };
+  const out = { v: 2, goal: { k: 3000, p: 140, c: 240, f: 70 }, base: BASE.map((b, i) => text(r.base?.[i], 30) || b), foods: [], days: {} };
   for (const k in out.goal) out.goal[k] = num(r.goal?.[k]) || out.goal[k];
+  if (!r.v && out.goal.k === 2200) out.goal.k = 3000; // data from before v2 still on the old example goal
   if (Array.isArray(r.foods)) out.foods = r.foods.map(cleanFood).filter(Boolean);
   for (const [k, d] of Object.entries(r.days)) {
     if (!/^\d{4}-\d\d-\d\d$/.test(k) || !Array.isArray(d?.meals) || !d.meals.length) continue;
