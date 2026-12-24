@@ -7,7 +7,7 @@ const TABS = {
   Today: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8',
   Week: 'M5 20v-7M12 20V4M19 20v-11',
   Workout: 'M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12',
-  Goals: 'M5 21V4h13l-3 4 3 4H5',
+  Body: 'M12 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M4.5 11.5h15M12 11.5V16M12 16l-3.5 5M12 16l3.5 5',
 };
 const PLUS = 'M12 5v14M5 12h14';
 
@@ -26,7 +26,7 @@ const today = () => keyOf(new Date());
 /* ---------- saved data ----------
    {v, goal:{k,p,c,f}, base:[4 names], foods:[own foods], codes:{barcode: food}, days:{'YYYY-MM-DD':{meals:[{n,c,extra}], log:[{f,m,q,s,at,k}], sup:[{n,d,at}]}},
     tpl:[{n, ex:[{n,sets,j}]}], work:[{id:'YYYY-MM-DDTHH:MM:SS', n, min, note, s, ex:[{n,t,j,note, sets:[[lb,reps]]}]}] newest first, live: the workout in progress or null,
-    info:{name in lower case: {n, p: body part, t, rest}}, opt:{rest, bar, sound, awake}, body:{name: [[date, value]]}}
+    info:{name in lower case: {n, p: body part, t, rest}}, opt:{rest, bar, sound, awake}, body:{name: [[date, value]]}, aim:{w, rate, from}}
    In an exercise, t is 1 for timed (seconds instead of reps) or 2 for cardio (miles and minutes), and j means superset with the next one.
    A finished set is [lb, reps] or [lb, reps, type, rpe], where type is W warm-up, D drop set, F to failure or empty.
    A food is [name, serving, calories, protein, carbs, fat]; each log entry keeps its own copy. s marks an imported entry, at is the time 'HH:MM', k marks a quick add. */
@@ -34,7 +34,7 @@ const text = (v, max) => String(v ?? '').slice(0, max);
 const timeOf = x => /^([01]\d|2[0-3]):[0-5]\d$/.test(x?.at) ? { at: x.at } : {};
 const cleanFood = f => Array.isArray(f) && f[0] ? [text(f[0], 80), text(f[1], 40) || '1 serving', num(f[2]), num(f[3]), num(f[4]), num(f[5])] : null;
 const cleanEx = (e, sets) => ({ n: text(e.n, 60).trim(), ...([1, 2].includes(e.t) ? { t: e.t } : {}), ...(e.j ? { j: 1 } : {}), ...(e.note ? { note: text(e.note, 300) } : {}), sets });
-const BODY = [['Weight', 'lb'], ['Body fat', '%'], ['Neck', 'in'], ['Shoulders', 'in'], ['Chest', 'in'], ['Waist', 'in'], ['Hips', 'in'], ['Left arm', 'in'], ['Right arm', 'in'], ['Left thigh', 'in'], ['Right thigh', 'in'], ['Left calf', 'in'], ['Right calf', 'in']];
+const BODY = [['Weight', 'lb'], ['Body fat', '%'], ['Neck', 'in'], ['Shoulders', 'in'], ['Chest', 'in'], ['Waist', 'in'], ['Abdomen', 'in'], ['Hips', 'in'], ['Left arm', 'in'], ['Right arm', 'in'], ['Left thigh', 'in'], ['Right thigh', 'in'], ['Left calf', 'in'], ['Right calf', 'in']];
 const kindOf = x => /^[WDF]$/.test(x) ? x : '', rpeOf = x => Math.min(10, num(x));
 const cleanSet = s => { const a = [num(s[0]), num(s[1])], k = kindOf(s[2]), r = rpeOf(s[3]); return k || r ? [...a, k, r] : a; };
 const list = x => Array.isArray(x) ? x : [];
@@ -46,6 +46,8 @@ function cleanWork(r, out) {
     ex: list(x.ex).filter(named).map(e => cleanEx(e, list(e.sets).filter(Array.isArray).map(cleanSet).filter(s => s[1] > 0))).filter(e => e.sets.length),
   })).sort(newest);
   for (const [k, x] of Object.entries(r.info || {})) if (named(x)) out.info[text(k, 60)] = { n: text(x.n, 60), ...(x.p ? { p: text(x.p, 20), t: [1, 2].includes(x.t) ? x.t : 0 } : {}), ...(x.rest != null ? { rest: num(x.rest) } : {}) };
+  for (const k in out.aim) if (r.aim?.[k] != null) out.aim[k] = num(r.aim[k]);
+  if (!out.aim.rate) out.aim.rate = .5;
   for (const k in out.opt) if (r.opt?.[k] != null) out.opt[k] = num(r.opt[k]);
   for (const [k] of BODY) { const l = list(r.body?.[k]).filter(x => Array.isArray(x) && /^\d{4}-\d\d-\d\d$/.test(x[0]) && num(x[1])).map(x => [x[0], num(x[1])]); if (l.length) out.body[k] = l.sort((a, b) => a[0] < b[0] ? -1 : 1); }
   const l = r.live;
@@ -57,7 +59,7 @@ function cleanWork(r, out) {
 const newest = (a, b) => a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
 function clean(r) {
   if (!r || typeof r !== 'object' || !r.days || typeof r.days !== 'object') throw new Error('Not a calorie tracker backup');
-  const out = { v: 3, goal: { k: 3000, p: 195, c: 335, f: 98 }, base: BASE.map((b, i) => text(r.base?.[i], 30) || b), foods: [], codes: {}, days: {}, tpl: [], work: [], live: null, info: {}, opt: { rest: 120, bar: 45, sound: 1, awake: 1 }, body: {} };
+  const out = { v: 3, goal: { k: 3000, p: 195, c: 335, f: 98 }, base: BASE.map((b, i) => text(r.base?.[i], 30) || b), foods: [], codes: {}, days: {}, tpl: [], work: [], live: null, info: {}, opt: { rest: 120, bar: 45, sound: 1, awake: 1 }, body: {}, aim: { w: 0, rate: .5, from: 0 } };
   for (const k in out.goal) out.goal[k] = num(r.goal?.[k]) || out.goal[k];
   if (!r.v && out.goal.k === 2200) out.goal.k = 3000; // data from before v2 still on the old example goal
   const g = out.goal;
@@ -125,7 +127,7 @@ async function load() {
     try { S = clean(raw); }
     catch {
       await tx('kv', 'readwrite', x => x.objectStore('kv').put(raw, 'data-unreadable')).catch(() => {});
-      problem = 'Saved data could not be read. Restore a backup from Goals.';
+      problem = 'Saved data could not be read. Restore a backup from Settings.';
       S = clean({ days: {} });
       return true;
     }
@@ -135,10 +137,10 @@ async function load() {
   try { S = clean(old ? JSON.parse(old) : { days: {} }); }
   catch {
     try { localStorage.setItem(KEY + '-unreadable', old); } catch {}
-    problem = 'Saved data could not be read. Restore a backup from Goals.';
+    problem = 'Saved data could not be read. Restore a backup from Settings.';
     S = clean({ days: {} });
   }
-  if (moved && old) problem = 'Your latest data was missing, so an older copy was loaded. Restore a backup from Goals if you have one.';
+  if (moved && old) problem = 'Your latest data was missing, so an older copy was loaded. Restore a backup from Settings if you have one.';
   if (!legacy) {
     const ok = await save() && JSON.stringify(await readData().catch(() => null)) === JSON.stringify(S);
     if (ok) try { localStorage.setItem(KEY + '-moved', '1'); } catch {}
@@ -147,7 +149,7 @@ async function load() {
   return true;
 }
 
-let tab = 'Today', view = today(), seen = today(), cur = null, meal = 0, timer, back;
+let before = 'Today', tab = 'Today', view = today(), seen = today(), cur = null, meal = 0, timer, back;
 const dayAt = k => S.days[k] ?? { meals: S.base.map((b, c) => ({ n: b, c })), log: [], sup: [] };
 const sum = (j, l) => l.reduce((a, e) => a + e.f[j] * e.q, 0);
 const kcal = k => sum(2, dayAt(k).log);
@@ -193,7 +195,7 @@ const SCREENS = {
   Today() {
     const d = dayAt(view), g = S.goal, dt = dateOf(view), t = today();
     const title = view === t ? 'Today' : view === shift(t, -1) ? 'Yesterday' : dt.toLocaleDateString('en-US', { weekday: 'long' });
-    return `<div class="top"><div class="days"><button data-day="-1" aria-label="Previous day">${ic('M15 5l-7 7 7 7')}</button><div class="when"><h1>${title}</h1><p>${dt.toLocaleDateString('en-US', { weekday: view < shift(t, -1) ? undefined : 'long', month: 'long', day: 'numeric', year: dt.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })}</p><input type="date" id="jump" aria-label="Go to a date" max="${t}" value="${view}"></div><button data-day="1" aria-label="Next day" ${view >= t ? 'disabled' : ''}>${ic('M9 5l7 7-7 7')}</button></div>${plate(d)}<div class="mac">${[['Protein', 3, g.p], ['Carbs', 4, g.c], ['Fat', 5, g.f]].map(([name, j, x]) => `<div><span>${name}</span><b>${n(sum(j, d.log))} / ${n(x)} g</b><div class="bar"><i style="width:${Math.min(100, sum(j, d.log) / x * 100)}%"></i></div></div>`).join('')}</div></div>` +
+    return `<div class="top"><div class="days"><button data-day="-1" aria-label="Previous day">${ic('M15 5l-7 7 7 7')}</button><div class="when"><h1>${title}</h1><p>${dt.toLocaleDateString('en-US', { weekday: view < shift(t, -1) ? undefined : 'long', month: 'long', day: 'numeric', year: dt.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })}</p><input type="date" id="jump" aria-label="Go to a date" max="${t}" value="${view}"></div><button data-day="1" aria-label="Next day" ${view >= t ? 'disabled' : ''}>${ic('M9 5l7 7-7 7')}</button></div>${gear('low')}${plate(d)}<div class="mac">${[['Protein', 3, g.p], ['Carbs', 4, g.c], ['Fat', 5, g.f]].map(([name, j, x]) => `<div><span>${name}</span><b>${n(sum(j, d.log))} / ${n(x)} g</b><div class="bar"><i style="width:${Math.min(100, sum(j, d.log) / x * 100)}%"></i></div></div>`).join('')}</div></div>` +
       (problem ? `<p class="note"><b>${esc(problem)}</b></p>` : '') +
       d.meals.map((x, m) => {
         const l = d.log.map((e, i) => [e, i]).filter(([e]) => e.m === m), a = l.map(z => z[0]);
@@ -205,11 +207,12 @@ const SCREENS = {
   Week() {
     const t = today(), ks = Array.from({ length: 7 }, (_, i) => shift(t, i - 6)), v = ks.map(kcal), full = v.slice(0, 6).filter(x => x > 0), mx = Math.max(...v, S.goal.k);
     const avg = full.length ? full.reduce((a, b) => a + b, 0) / full.length : 0;
-    return `<div class="top"><h1>${avg ? n(avg) + ' a day' : 'This week'}</h1><p>${avg ? `Average over ${full.length} logged ${full.length > 1 ? 'days' : 'day'} before today` : 'Your average appears after your first full day'}</p><div class="wk">${ks.map((k, i) => `<button data-goto="${k}" class="${k === t ? 'now' : ''}" aria-label="${dateOf(k).toLocaleDateString('en-US', { weekday: 'long' })}, ${n(v[i])} calories">${v[i] ? n(v[i]) : '–'}<i style="height:${v[i] / mx * 180}px"></i>${dateOf(k).toLocaleDateString('en-US', { weekday: 'short' })}</button>`).join('')}</div></div><section><div class="fact"><span>Days within goal</span><b>${full.filter(x => x <= S.goal.k).length} of ${full.length}</b></div><div class="fact"><span>Highest day</span><b>${full.length ? n(Math.max(...full)) : '–'}</b></div><div class="fact"><span>Workouts, last 7 days</span><b>${S.work.filter(w => w.id.slice(0, 10) >= ks[0]).length}</b></div><div class="fact"><span>Daily goal</span><b>${n(S.goal.k)}</b></div></section><p class="note">Tap a day to open it.</p>`;
+    return `<div class="top">${gear()}<h1>${avg ? n(avg) + ' a day' : 'This week'}</h1><p>${avg ? `Average over ${full.length} logged ${full.length > 1 ? 'days' : 'day'} before today` : 'Your average appears after your first full day'}</p><div class="wk">${ks.map((k, i) => `<button data-goto="${k}" class="${k === t ? 'now' : ''}" aria-label="${dateOf(k).toLocaleDateString('en-US', { weekday: 'long' })}, ${n(v[i])} calories">${v[i] ? n(v[i]) : '–'}<i style="height:${v[i] / mx * 180}px"></i>${dateOf(k).toLocaleDateString('en-US', { weekday: 'short' })}</button>`).join('')}</div></div><section><div class="fact"><span>Days within goal</span><b>${full.filter(x => x <= S.goal.k).length} of ${full.length}</b></div><div class="fact"><span>Highest day</span><b>${full.length ? n(Math.max(...full)) : '–'}</b></div><div class="fact"><span>Workouts, last 7 days</span><b>${S.work.filter(w => w.id.slice(0, 10) >= ks[0]).length}</b></div><div class="fact"><span>Daily goal</span><b>${n(S.goal.k)}</b></div></section><p class="note">Tap a day to open it.</p>`;
   },
   Workout() { return workScreen(); },
-  Goals() {
-    return `<div class="top"><h1>Daily goals</h1><p>These start as examples. Set your own.</p></div><section>${[['k', 'Calories'], ['p', 'Protein (g)'], ['c', 'Carbs (g)'], ['f', 'Fat (g)']].map(([k, t]) => `<label for="g${k}">${t}</label><input id="g${k}" data-goal="${k}" inputmode="numeric" value="${S.goal[k]}">`).join('')}</section><section><h2>Backup</h2><p class="none">Your data lives only on this phone. Deleting the app deletes it, so save a backup now and then.</p><button class="wide" data-export>Save a backup</button><button class="link" data-import>Restore from a backup</button><h2 style="margin-top:18px">Past history</h2><p class="none">Adds an import file made from your Cronometer or Strong history.</p><button class="wide" data-import>Import history</button></section>`;
+  Body() { return bodyScreen(); },
+  Settings() {
+    return `<div class="top"><button class="backb" data-tab="${before}">${ic('M15 5l-7 7 7 7', 20)}Back</button><h1>Goals and settings</h1></div><section><h2>Daily goals</h2>${[['k', 'Calories'], ['p', 'Protein (g)'], ['c', 'Carbs (g)'], ['f', 'Fat (g)']].map(([k, t]) => `<label for="g${k}">${t}</label><input id="g${k}" data-goal="${k}" inputmode="numeric" value="${S.goal[k]}">`).join('')}</section><section><button class="row" data-w="aim"><span>Goal weight<small>${S.aim.w ? `${lb(S.aim.w)} lb at ${S.aim.rate} lb a week` : 'Not set'}</small></span>${next}</button><button class="row" data-w="settings"><span>Workout settings<small>Rest timer, bar weight, sound, spreadsheet export</small></span>${next}</button></section><section><h2>Backup</h2><p class="none">Your data lives only on this phone. Deleting the app deletes it, so save a backup now and then.</p><button class="wide" data-export>Save a backup</button><button class="link" data-import>Restore from a backup</button><h2 style="margin-top:18px">Past history</h2><p class="none">Adds an import file made from Cronometer or Strong, or a CSV file exported from Renpho.</p><button class="wide" data-import>Import history</button></section>`;
   },
 };
 function draw(keep) {
@@ -217,7 +220,7 @@ function draw(keep) {
   $('main').innerHTML = SCREENS[tab]();
   $('main').scrollTop = keep ? y : 0;
   const b = t => `<button data-tab="${t}" ${tab === t ? 'aria-current="page"' : ''}>${ic(TABS[t])}${t}</button>`;
-  $('nav').innerHTML = b('Today') + b('Workout') + `<button id="add" data-add="" aria-label="Add food">${ic(PLUS, 28)}</button>` + b('Week') + b('Goals');
+  $('nav').innerHTML = b('Today') + b('Workout') + `<button id="add" data-add="" aria-label="Add food">${ic(PLUS, 28)}</button>` + b('Week') + b('Body');
   tick();
 }
 
@@ -303,7 +306,9 @@ $('file').addEventListener('change', async e => {
   if (!f) return;
   try {
     const s = await f.text(); let data;
+    if (!s.trimStart().startsWith('{')) { const b = readScale(s); return b ? askBody(b) : toast('Could not find dates and weights in that file.'); }
     try { data = JSON.parse(s); } catch { data = JSON.parse(s.split('\n', 1)[0]); } // backups with photos kept the data on line 1
+    if (data.kind === 'body-import') { const x = clean({ days: {}, body: data.body, aim: data.aim }); return askBody(x.body, x.aim); }
     if (data.kind === 'workout-import') {
       const next = clean({ ...data, days: {} });
       cur = { next };
@@ -317,7 +322,7 @@ $('file').addEventListener('change', async e => {
     }
     cur = { next };
     open(head('Restore backup?') + `<p class="none">It has ${days} ${days === 1 ? 'day' : 'days'} of food and ${n(next.work.length)} ${next.work.length === 1 ? 'workout' : 'workouts'}. It replaces everything now in the app.</p><button class="go" data-restore>Replace my data</button>`);
-  } catch { toast('That file is not a calorie tracker backup.'); }
+  } catch { toast('That file is not one this app can read.'); }
 });
 async function restore(next) {
   const old = S;
@@ -544,14 +549,13 @@ function workScreen() {
   if (page === 'live' && S.live) return liveScreen();
   if (page === 'records') return `<div class="top">${backTo}<h1>Exercises</h1><p>Records, charts and history</p></div><section><input id="rq" type="search" placeholder="Search exercises" aria-label="Search exercises">${partPick('rp')}<div id="rres">${recordList('', '')}</div><button class="wide" data-w="newex" style="margin-top:18px">${ic(PLUS, 20)}Create an exercise</button></section>`;
   if (page === 'calendar') return calendarPage();
-  if (page === 'body') return `<div class="top">${backTo}<h1>Measurements</h1><p>Tap one to log it</p></div><section>${BODY.map(([k, u]) => { const l = S.body[k]?.at(-1); return `<button class="row" data-w="body" data-n="${k}"><span>${k}<small>${l ? shortDate(l[0]) : 'Nothing logged yet'}</small></span><b>${l ? lb(l[1]) + ' ' + u : ''}</b></button>`; }).join('')}</section>`;
   const rec = allRecords(), week = S.work.filter(w => w.id.slice(0, 10) >= shift(today(), -6)).length, some = every ? S.work : S.work.slice(0, 8);
   const row = (x, i) => { const l = S.work.find(w => same(w.n, x.n)); return `<button class="row" data-w="tpl" data-i="${i}"><span>${esc(x.n)}<small>${plural(x.ex.length, 'exercise')}${l ? ', last done ' + ago(l.id) : ''}</small></span>${next}</button>`; };
   const folders = [...new Set(S.tpl.map(x => x.f || ''))].sort(), go = (p, t, s) => `<button class="row" data-w="page" data-n="${p}"><span>${t}<small>${s}</small></span>${next}</button>`;
-  return `<div class="top"><h1>Workouts</h1><p>${week ? plural(week, 'workout') + ' in the last 7 days' : S.work.length ? 'Last one: ' + ago(S.work[0].id) : 'Nothing logged yet'}</p></div>` +
+  return `<div class="top">${gear()}<h1>Workouts</h1><p>${week ? plural(week, 'workout') + ' in the last 7 days' : S.work.length ? 'Last one: ' + ago(S.work[0].id) : 'Nothing logged yet'}</p></div>` +
     `<section><button class="go" style="margin:0" data-w="empty">Start an empty workout</button></section>` +
-    `<section><div class="mh"><h2>Templates</h2><button class="plus" data-w="newtpl" aria-label="New template">${ic(PLUS, 20)}</button></div>${folders.map(f => (f ? `<h3>${esc(f)}</h3>` : '') + S.tpl.map((x, i) => (x.f || '') === f ? row(x, i) : '').join('')).join('') || '<p class="none">No templates yet. Make one, or import your history from Goals.</p>'}</section>` +
-    `<section>${go('records', 'Exercises and records', 'Your exercises, with PRs and charts')}${go('calendar', 'Calendar', 'Which days you trained')}${go('body', 'Measurements', S.body.Weight?.length ? 'Weight ' + lb(S.body.Weight.at(-1)[1]) + ' lb' : 'Body weight, body fat and more')}<button class="row" data-w="settings"><span>Workout settings<small>Rest timer ${S.opt.rest ? clock(S.opt.rest * 1000) : 'off'}</small></span>${next}</button></section>` +
+    `<section><div class="mh"><h2>Templates</h2><button class="plus" data-w="newtpl" aria-label="New template">${ic(PLUS, 20)}</button></div>${folders.map(f => (f ? `<h3>${esc(f)}</h3>` : '') + S.tpl.map((x, i) => (x.f || '') === f ? row(x, i) : '').join('')).join('') || '<p class="none">No templates yet. Make one, or import your history from Settings.</p>'}</section>` +
+    prSection() + `<section>${go('records', 'Exercises and records', 'Your exercises, with PRs and charts')}${go('calendar', 'Calendar', 'Which days you trained')}<button class="row" data-w="settings"><span>Workout settings<small>Rest timer ${S.opt.rest ? clock(S.opt.rest * 1000) : 'off'}</small></span>${next}</button></section>` +
     `<section><div class="mh"><h2>History</h2></div>${some.map((w, i) => workRow(w, i, rec)).join('') || '<p class="none">Finished workouts show up here</p>'}${S.work.length > some.length ? `<button class="link" data-w="all">Show all ${n(S.work.length)}</button>` : ''}</section>`;
 }
 function recordList(q, part) {
@@ -571,22 +575,37 @@ function calendarPage() {
     `<section><h2>Workouts per week</h2><div class="weeks" role="img" aria-label="Workouts per week, last 8 weeks: ${v.join(', ')}">${weeks.map((k, i) => `<div><b>${v[i]}</b><i style="height:${v[i] / mx * 90}px"></i><small>${i % 2 ? shortDate(k).split(',')[0] : ''}</small></div>`).join('')}</div></section>`;
 }
 
-/* ---------- charts: one line over time, drag or tap to read a value ---------- */
-let plot = null;
-function chart(points, unit) {
-  if (points.length < 2) { plot = null; return `<p class="none">${points.length ? 'The chart starts after your second entry' : 'Nothing to chart yet'}</p>`; }
-  const v = points.map(p => p.v), t = points.map(p => +dateOf(p.id.slice(0, 10))), lo = Math.min(...v), hi = Math.max(...v), pad = (hi - lo || hi || 1) * .12, a = Math.max(0, lo - pad), b = hi + pad;
-  const xs = t.map(x => 8 + (x - t[0]) / (t.at(-1) - t[0] || 1) * 282), ys = v.map(y => 140 - (y - a) / (b - a) * 126);
-  plot = { points, xs, ys, unit };
-  const grid = [lo, hi].filter((x, i, l) => l.indexOf(x) === i).map(x => { const y = 140 - (x - a) / (b - a) * 126; return `<line x1="0" x2="298" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="335" y="${y + 4}" text-anchor="end">${hi - lo < 10 ? lb(Math.round(x * 10) / 10) : n(x)}</text>`; }).join('');
-  return `<p id="pv" class="pv" aria-live="polite">${plotText(points.length - 1)}</p><svg id="plot" viewBox="0 0 335 162" role="img" aria-label="${points.length} points from ${shortDate(points[0].id)} to ${shortDate(points.at(-1).id)}, lowest ${n(lo)}, highest ${n(hi)} ${unit}">${grid}<polyline points="${xs.map((x, i) => x.toFixed(1) + ',' + ys[i].toFixed(1)).join(' ')}" fill="none" stroke="var(--red)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><line id="px" y1="8" y2="142" x1="${xs.at(-1)}" x2="${xs.at(-1)}" stroke="var(--soft)"/><circle id="pc" r="5" cx="${xs.at(-1)}" cy="${ys.at(-1)}" fill="var(--red)" stroke="var(--bg)" stroke-width="2"/><text x="8" y="158">${shortDate(points[0].id)}</text><text x="290" y="158" text-anchor="end">${shortDate(points.at(-1).id)}</text></svg>`;
+/* ---------- charts: straight lines over time, drag or tap to read a value ---------- */
+const plots = {};
+const dayNo = k => Math.round(+dateOf(k.slice(0, 10)) / 864e5);
+function trend(key, points, { unit, from, to, goal, week } = {}) {
+  delete plots[key];
+  if (!points.length) return '<p class="none">Nothing to chart yet</p>';
+  const v = points.map(p => p.v), t0 = dayNo(from || points[0].id), t1 = dayNo(to || points.at(-1).id), lo = Math.min(...v), hi = Math.max(...v);
+  const pad = Math.max((hi - lo) * .15, hi * .01, unit === 'cal' ? 250 : .5), step = [.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000].find(s => (hi - lo + 2 * pad) / s <= 5) || 20000;
+  const a = Math.max(0, Math.floor((lo - pad) / step) * step), b = Math.ceil((hi + pad) / step) * step, Y = y => 170 - (y - a) / (b - a) * 152;
+  const xs = points.map(p => t1 > t0 ? 10 + (dayNo(p.id) - t0) / (t1 - t0) * 272 : 146), ys = v.map(Y), last = points.length - 1;
+  plots[key] = { points, xs, ys, unit };
+  let s = '';
+  for (let y = a; y <= b + step / 100; y += step) s += `<line x1="0" x2="292" y1="${Y(y)}" y2="${Y(y)}" stroke="var(--line)"/><text x="335" y="${Y(y) + 4}" text-anchor="end">${lb(y)}</text>`;
+  if (week) s += ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, i) => `<text x="${10 + i / 6 * 272}" y="190" text-anchor="middle">${d}</text>`).join('');
+  else s += `<text x="4" y="190">${shortDate(from || points[0].id)}</text><text x="290" y="190" text-anchor="end">${shortDate(to || points.at(-1).id)}</text>`;
+  if (goal) { // a goal outside the chart sits on its edge with an arrow
+    const y = goal > b ? 10 : goal < a ? 170 : Y(goal);
+    s += `<line x1="0" x2="292" y1="${y}" y2="${y}" stroke="var(--c1)" stroke-width="2" stroke-dasharray="7 5"/><text x="4" y="${y + (y < 90 ? 15 : -6)}" class="gl">Goal ${n(goal)}${goal > b ? ' ↑' : goal < a ? ' ↓' : ''}</text>`;
+  }
+  return `<p id="pv-${key}" class="pv" aria-live="polite">${plotText(key, last)}</p><svg class="plot" data-plot="${key}" viewBox="0 0 335 196" role="img" aria-label="${plural(points.length, 'point')} from ${shortDate(points[0].id)} to ${shortDate(points.at(-1).id)}, lowest ${lb(lo)}, highest ${lb(hi)} ${unit}">${s}<polyline points="${xs.map((x, i) => x.toFixed(1) + ',' + ys[i].toFixed(1)).join(' ')}" fill="none" stroke="var(--red)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>` +
+    (points.length <= 31 ? xs.map((x, i) => `<circle cx="${x}" cy="${ys[i]}" r="4" fill="var(--bg)" stroke="var(--red)" stroke-width="2.5"/>`).join('') : '') +
+    (week ? xs.map((x, i) => `<text class="pl" x="${Math.min(270, Math.max(20, x))}" y="${ys[i] + (ys[i] < 34 || v[i] < (v[i - 1] ?? v[i + 1] ?? 0) ? 20 : -11)}" text-anchor="middle">${unit === 'cal' ? n(v[i]) : lb(v[i])}</text>`).join('') : '') +
+    `<line class="px" y1="12" y2="172" x1="${xs[last]}" x2="${xs[last]}" stroke="var(--soft)"/><circle class="pc" r="5" cx="${xs[last]}" cy="${ys[last]}" fill="var(--red)" stroke="var(--bg)" stroke-width="2"/></svg>`;
 }
-const plotText = i => `<b>${lb(Math.round(plot.points[i].v * 10) / 10)} ${plot.unit}</b> ${shortDate(plot.points[i].id)}`;
+const chart = (points, unit, key = 'ex') => trend(key, points, { unit });
+const plotText = (key, i) => { const { points, unit } = plots[key], { v, id } = points[i]; return `<b>${unit === 'cal' ? n(v) : lb(Math.round(v * 100) / 100)} ${unit}</b> ${shortDate(id)}`; };
 function readPlot(ev) {
-  const el = $('plot'); if (!el || !plot || !el.contains(ev.target)) return;
-  const r = el.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width * 335;
-  const i = plot.xs.reduce((a, y, k) => Math.abs(y - x) < Math.abs(plot.xs[a] - x) ? k : a, 0);
-  $('px').setAttribute('x1', plot.xs[i]); $('px').setAttribute('x2', plot.xs[i]); $('pc').setAttribute('cx', plot.xs[i]); $('pc').setAttribute('cy', plot.ys[i]); $('pv').innerHTML = plotText(i);
+  const el = ev.target.closest?.('[data-plot]'), key = el?.dataset.plot, p = plots[key]; if (!p) return;
+  const r = el.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width * 335, line = el.querySelector('.px'), dot = el.querySelector('.pc');
+  const i = p.xs.reduce((a, y, k) => Math.abs(y - x) < Math.abs(p.xs[a] - x) ? k : a, 0);
+  line.setAttribute('x1', p.xs[i]); line.setAttribute('x2', p.xs[i]); dot.setAttribute('cx', p.xs[i]); dot.setAttribute('cy', p.ys[i]); $('pv-' + key).innerHTML = plotText(key, i);
 }
 $('phone').addEventListener('pointerdown', readPlot);
 $('phone').addEventListener('pointermove', readPlot);
@@ -614,12 +633,122 @@ function exerciseSheet(name) {
     `<h2 style="margin-top:20px">History</h2>${past.slice(0, 20).map(([w, e]) => `<div class="row"><span>${shortDate(w.id)}<small>${setsText(e)}</small>${e.note ? `<small>${esc(e.note)}</small>` : ''}</span></div>`).join('') || '<p class="none">Not done yet</p>'}${past.length > 20 ? `<p class="none" style="padding-top:12px">Showing the latest 20 of ${n(past.length)}</p>` : ''}${infoOf(name).p && !past.length ? '<button class="link" data-w="delex">Delete this exercise</button>' : ''}`);
 }
 
-/* ---------- body measurements: S.body = {name: [[date, value]] oldest first} ---------- */
+/* ---------- body tab: S.body = {name: [[date, value]] oldest first}, S.aim = {w: goal weight, rate: lb a week, from: weight when it was set} ---------- */
+const GEAR = 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M19.4 15l1.1 2-2.1 2.1-2-1.1-2.2.9L13.5 21h-3l-.7-2.1-2.2-.9-2 1.1L3.5 17l1.1-2-.9-2.2L2 12l1.7-.8.9-2.2-1.1-2 2.1-2.1 2 1.1 2.2-.9.7-2.1h3l.7 2.1 2.2.9 2-1.1 2.1 2.1-1.1 2 .9 2.2 1.7.8-1.7.8z';
+const gear = (low = '') => `<button class="gear ${low}" data-tab="Settings" aria-label="Goals and settings">${ic(GEAR)}</button>`;
+const SHORT = { Shoulders: 'Shoulder', Hips: 'Hip', 'Left arm': 'L bicep', 'Right arm': 'R bicep', 'Left thigh': 'L thigh', 'Right thigh': 'R thigh', 'Left calf': 'L calf', 'Right calf': 'R calf' };
+let range = 'M', off = 0, span = 28;
+const signed = (x, d = 1) => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(d)}`;
+const weights = () => S.body.Weight || [];
+// Straight-line fit through the weigh-ins, in lb a day. One odd day moves this far less than comparing first and last.
+function slope(l) {
+  const x = l.map(p => dayNo(p[0])), mx = x.reduce((a, b) => a + b, 0) / x.length, my = l.reduce((a, p) => a + p[1], 0) / l.length;
+  const d = x.reduce((a, b) => a + (b - mx) ** 2, 0); return d ? x.reduce((a, b, i) => a + (b - mx) * (l[i][1] - my), 0) / d : 0;
+}
+// Past days with a full food log. A day under half your usual was probably not finished, so it is skipped.
+function eaten() {
+  const all = Object.keys(S.days).filter(k => k < today()).map(k => [k, kcal(k)]).filter(x => x[1] > 0), v = all.map(x => x[1]).sort((a, b) => a - b), least = (v[v.length >> 1] || 0) / 2;
+  return { days: new Map(all.filter(x => x[1] >= least)), short: all.filter(x => x[1] < least).map(x => x[0]) };
+}
+/* The calculator. A pound is about 3,500 calories, so:
+   calories that hold your weight = average eaten - (lb a day gained x 3,500), and your target adds the pace you want. */
+function advise(days) {
+  const from = shift(today(), -days), e = eaten(), food = [...e.days].filter(x => x[0] >= from), w = weights().filter(x => x[0] >= from), len = w.length ? dayNo(w.at(-1)[0]) - dayNo(w[0][0]) : 0;
+  const out = { food: food.length, weigh: w.length, len, skipped: e.short.filter(k => k >= from).length, ready: food.length >= 7 && w.length >= 4 && len >= 10 };
+  if (food.length) out.avg = food.reduce((a, x) => a + x[1], 0) / food.length;
+  if (!out.ready) return out;
+  const day = slope(w), now = weights().at(-1)[1];
+  out.week = day * 7; out.hold = out.avg - day * 3500;
+  if (!S.aim.w) return out;
+  out.pace = Math.abs(S.aim.w - now) < 1 ? 0 : Math.sign(S.aim.w - now) * S.aim.rate;
+  const want = out.hold + out.pace * 500, near = Math.min(out.avg + 500, Math.max(out.avg - 500, want)); // no more than 500 at a time
+  out.capped = Math.abs(want - near) > 1;
+  out.target = Math.max(1500, Math.round(near / 50) * 50); out.floor = near < 1475;
+  out.diff = Math.round((out.target - out.avg) / 10) * 10;
+  return out;
+}
+function adviceHtml() {
+  const a = advise(span), pick = `<select id="aspan" aria-label="Period to use">${options([[14, 'Last 2 weeks'], [28, 'Last 4 weeks'], [56, 'Last 8 weeks']], span)}</select>`, fact = (t, v) => `<div class="fact"><span>${t}</span><b>${v}</b></div>`;
+  const need = [a.food < 7 && plural(7 - a.food, 'more full day') + ' of food', a.weigh < 4 && plural(4 - a.weigh, 'more weigh-in'), a.weigh >= 4 && a.len < 10 && 'weigh-ins at least 10 days apart'].filter(Boolean);
+  if (!a.ready) return pick + `<p class="big">Not enough data yet</p><p class="none">For this period you still need ${need.join(' and ')}.</p>${a.avg ? fact('Average eaten', n(a.avg) + ' cal') : ''}`;
+  const facts = fact('Average eaten', n(a.avg) + ' cal') + fact('Weight trend', signed(a.week, 2) + ' lb a week') + fact('Calories to hold your weight', 'about ' + n(Math.round(a.hold / 10) * 10));
+  const how = `<details><summary>How this is worked out</summary><p class="none">A pound of body weight is about 3,500 calories. Your average of ${n(a.avg)} came with a trend of ${signed(a.week, 2)} lb a week, so holding steady takes about ${n(Math.round(a.hold / 10) * 10)}.${a.target ? ` ${a.pace ? `Aiming for ${signed(a.pace, 2)} lb a week changes that by ${signed(a.pace * 500, 0)} a day.` : 'You are at your goal weight, so the target holds you there.'}` : ''}${a.capped ? ' It never suggests changing more than 500 at a time.' : ''}${a.floor ? ' It never suggests less than 1,500.' : ''} It uses ${plural(a.food, 'day')} of food and ${plural(a.weigh, 'weigh-in')}${a.skipped ? `, and skipped ${plural(a.skipped, 'day')} that looked only partly logged` : ''}. It is an estimate, and water weight can shift it.</p></details>`;
+  if (!S.aim.w) return pick + facts + `<p class="none" style="padding-top:12px">Set a goal weight to get a calorie suggestion.</p><button class="go" data-w="aim">Set a goal weight</button>` + how;
+  const say = Math.abs(a.diff) < 75 ? 'Keep eating what you are eating' : `Eat about ${n(Math.abs(a.diff))} ${a.diff > 0 ? 'more' : 'less'} a day`;
+  return pick + `<p class="big" style="padding-bottom:2px">${say}</p><p class="none">${a.capped || a.floor ? `${n(a.target)} a day is a first step toward ${lb(S.aim.w)} lb. Check back here in 2 weeks before changing it again.` : a.pace ? `About ${n(a.target)} a day should move you toward ${lb(S.aim.w)} lb at ${lb(S.aim.rate)} lb a week.` : `About ${n(a.target)} a day should hold you at ${lb(S.aim.w)} lb.`}</p>${facts}` +
+    (a.target === S.goal.k ? '<p class="none" style="padding-top:12px">Your daily goal is already set to this.</p>' : `<button class="go" data-w="usetarget" data-i="${a.target}">Change my daily goal from ${n(S.goal.k)} to ${n(a.target)}</button>`) + how;
+}
+function period() { // the dates the two charts cover
+  const now = new Date(), y = now.getFullYear(), m = now.getMonth(), t = today();
+  if (range === 'W') { const a = shift(t, -now.getDay() + off * 7); return [a, shift(a, 6)]; }
+  if (range === 'M') return [keyOf(new Date(y, m + off, 1)), keyOf(new Date(y, m + off + 1, 0))];
+  if (range === '3M') return [keyOf(new Date(y, m - 2 + off * 3, 1)), keyOf(new Date(y, m + 1 + off * 3, 0))];
+  if (range === 'Y') return [`${y + off}-01-01`, `${y + off}-12-31`];
+  const first = [weights()[0]?.[0], ...eaten().days.keys()].filter(Boolean).sort()[0] || t; return [first, t];
+}
+function bodyCharts() {
+  const [a, b] = period(), e = eaten().days, inside = weights().filter(x => x[0] >= a && x[0] <= b), late = weights().at(-1);
+  const food = []; for (let k = a, c = 0; k <= b && k < today() && c < 4000; k = shift(k, 1), c++) { const l = Array.from({ length: 7 }, (_, i) => e.get(shift(k, -i))).filter(Boolean); if (l.length >= 3) food.push({ id: k, v: Math.round(l.reduce((x, y) => x + y, 0) / l.length) }); }
+  const days = [...e].filter(x => x[0] >= a && x[0] <= b), mean = l => l.reduce((x, y) => x + y[1], 0) / l.length, o = { from: a, to: b, week: range === 'W' };
+  return `<div class="seg" role="group" aria-label="Period">${['W', 'M', '3M', 'Y', 'All'].map(r => `<button data-w="range" data-n="${r}" aria-pressed="${range === r}">${r}</button>`).join('')}</div>` +
+    `<div class="days"><button data-w="shiftrange" data-i="-1" aria-label="Earlier" ${range === 'All' ? 'disabled' : ''}>${ic('M15 5l-7 7 7 7')}</button><b>${shortDate(a)} – ${shortDate(b)}</b><button data-w="shiftrange" data-i="1" aria-label="Later" ${off >= 0 || range === 'All' ? 'disabled' : ''}>${ic('M9 5l7 7-7 7')}</button></div>` +
+    `<h3>Weight${inside.length ? `<small>Average ${mean(inside).toFixed(1)} lb</small>` : ''}</h3>${inside.length ? trend('w', inside.map(([id, v]) => ({ id, v })), { ...o, unit: 'lb', goal: S.aim.w }) : `<p class="none">No weigh-ins in this period.${late ? ` Your latest was ${shortDate(late[0])}.` : ''}</p>`}` +
+    `<h3>Food<small>${days.length ? `Average ${n(mean(days))} cal a day` : ''}</small></h3>${food.length ? trend('f', food, { ...o, unit: 'cal', goal: S.goal.k }) + '<p class="none">Each point is a 7-day average, up to and including that day.</p>' : '<p class="none">Not enough food logged in this period.</p>'}`;
+}
+function gauge() {
+  const l = weights(), now = l.at(-1), g = S.aim.w, from = S.aim.from || l[0]?.[1], part = now && g && from !== g ? Math.min(1, Math.max(0, (now[1] - from) / (g - from))) : 0;
+  const week = now && l.findLast(x => x[0] <= shift(now[0], -7) && x[0] >= shift(now[0], -14)), recent = l.filter(x => now && x[0] >= shift(now[0], -28)), day = recent.length >= 4 ? slope(recent) : 0;
+  const left = now && g ? g - now[1] : 0, days = day && left / day > 0 ? left / day : 0, arc = Math.PI * 112;
+  const eta = !g ? '–' : now && Math.abs(left) < .5 ? 'Reached' : days && days < 1500 && now[0] >= shift(today(), -14) ? shortDate(shift(today(), Math.round(days))) : '–';
+  return `<div class="top">${gear()}<h1>Body</h1><button class="gauge" data-w="body" data-n="Weight" aria-label="Weight, ${now ? lb(now[1]) + ' lb' : 'nothing logged'}. Log or see history"><svg viewBox="0 0 280 150"><path d="M28 136a112 112 0 0 1 224 0" fill="none" stroke="var(--rim)" stroke-width="16" stroke-linecap="round"/>${part ? `<path d="M28 136a112 112 0 0 1 224 0" fill="none" stroke="var(--red)" stroke-width="16" stroke-linecap="round" stroke-dasharray="${part * arc} ${arc * 2}"/>` : ''}<g fill="currentColor" text-anchor="middle"><text x="140" y="108" font-size="50" font-weight="800">${now ? lb(now[1]) : '–'}</text><text x="140" y="134" font-size="16">${now ? 'lb, ' + ago(now[0]) : 'Tap to log your weight'}</text></g></svg></button>` +
+    `<div class="mac">${[['Recent change', l.length > 1 ? signed(now[1] - l.at(-2)[1]) + ' lb' : '–'], ['7-day change', week ? signed(now[1] - week[1]) + ' lb' : '–'], [g ? `Reach ${lb(g)} lb` : 'Goal date', eta]].map(([t, v]) => `<div><span>${t}</span><b>${v}</b></div>`).join('')}</div></div>`;
+}
+const MAN = '<svg class="man" viewBox="0 0 120 330" aria-hidden="true"><g fill="var(--rim)"><ellipse cx="60" cy="25" rx="15" ry="19"/><path d="M52 38h16v12c4 5 15 6 23 10 5 3 7 8 7 14l-10 38c-1 14 3 24 4 44H28c1-20 5-30 4-44L22 74c0-6 2-11 7-14 8-4 19-5 23-10z"/><path d="M29 60c-8 3-11 10-12 19l-5 40-6 36c-1 6 0 14 3 16 4 1 6-5 7-13l9-36 11-44zM91 60c8 3 11 10 12 19l5 40 6 36c1 6 0 14-3 16-4 1-6-5-7-13l-9-36-11-44z"/><path d="M28 152h31l-2 66c0 20-2 40-5 62l-1 14 3 12c0 5-14 5-15 0l1-26c-7-22-6-38-5-54-4-22-8-48-7-74zM92 152H61l2 66c0 20 2 40 5 62l1 14-3 12c0 5 14 5 15 0l-1-26c7-22 6-38 5-54 4-22 8-48 7-74z"/></g></svg>';
+function bodyScreen() {
+  const card = k => { const u = BODY.find(x => x[0] === k)[1], l = S.body[k]?.at(-1); return `<button class="part" data-w="body" data-n="${k}"><small>${SHORT[k] || k}</small><b>${l ? lb(l[1]) : '–'}</b> ${l ? u : ''}</button>`; };
+  const L = ['Neck', 'Left arm', 'Chest', 'Abdomen', 'Left thigh', 'Left calf'], R = ['Shoulders', 'Right arm', 'Waist', 'Hips', 'Right thigh', 'Right calf'], waist = S.body.Waist?.at(-1)?.[1], hip = S.body.Hips?.at(-1)?.[1];
+  return gauge() + `<section class="two"><button class="go" style="margin:0" data-w="body" data-n="Weight">Log weight</button><button class="wide" style="height:52px" data-w="aim">${S.aim.w ? `Goal ${lb(S.aim.w)} lb` : 'Set a goal'}</button></section>` +
+    `<section id="bcharts">${bodyCharts()}</section><section><h2>Calorie calculator</h2><div id="advice">${adviceHtml()}</div></section>` +
+    `<section><h2>Measurements</h2><p class="none">Tap one to log it. In inches.</p><div class="parts"><div>${L.map(card).join('')}</div>${MAN}<div>${R.map(card).join('')}</div></div><div class="fact"><span>Waist-hip ratio</span><b>${waist && hip ? (waist / hip).toFixed(2) : '–'}</b></div><button class="row" data-w="body" data-n="Body fat"><span>Body fat</span><b>${S.body['Body fat'] ? lb(S.body['Body fat'].at(-1)[1]) + ' %' : '–'}</b></button></section>`;
+}
 function bodySheet(k) {
   const u = BODY.find(x => x[0] === k)[1], l = S.body[k] || []; cur = { body: k };
-  open(head(k) + `<form id="bodyf"><div class="two"><div><label for="bv">${k} (${u})</label><input id="bv" inputmode="decimal" required placeholder="${l.length ? lb(l.at(-1)[1]) : ''}"></div><div><label for="bd">Date</label><input id="bd" type="date" max="${today()}" value="${today()}"></div></div><button class="go" type="submit">Log it</button></form>${l.length ? `<div style="margin-top:20px">${chart(l.map(([id, v]) => ({ id, v })), u)}</div>` : ''}` +
+  open(head(k) + `<form id="bodyf"><div class="two"><div><label for="bv">${k} (${u})</label><input id="bv" inputmode="decimal" autocomplete="off" required placeholder="${l.length ? lb(l.at(-1)[1]) : ''}"></div><div><label for="bd">Date</label><input id="bd" type="date" max="${today()}" value="${today()}"></div></div><button class="go" type="submit">Log it</button></form>${l.length ? `<div style="margin-top:20px">${chart(l.map(([id, v]) => ({ id, v })), u, 'bs')}</div>` : ''}` +
     [...l].reverse().slice(0, 30).map(([d, v]) => `<div class="row"><span>${shortDate(d)}</span><b>${lb(v)} ${u}</b><button class="mini" data-w="delbody" data-n="${d}" aria-label="Remove ${shortDate(d)}">Remove</button></div>`).join(''));
 }
+function aimSheet() {
+  open(head('Goal weight') + `<form id="aimf"><div class="two"><div><label for="aw">Goal (lb)</label><input id="aw" inputmode="decimal" autocomplete="off" value="${S.aim.w ? lb(S.aim.w) : ''}"></div><div><label for="ar">Pace</label><select id="ar">${options([.25, .5, .75, 1, 1.5].map(x => [x, x + ' lb a week']), S.aim.rate)}</select></div></div><p class="none" style="padding-top:12px">The app works out whether that means gaining or losing. Leave the goal empty to turn it off.</p><button class="go" type="submit">Save</button></form>`);
+}
+/* Renpho's CSV export: finds the date, weight and body fat columns by name, and keeps the first weigh-in of each day. */
+function readScale(s) {
+  const rows = s.replace(/^\ufeff/, '').split(/\r?\n/).filter(x => x.trim()).map(x => [...x.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g)].map(m => (m[1] ?? m[2]).trim()));
+  const h = rows.findIndex(r => r.some(c => /^weight/i.test(c)) && r.some(c => /date|time/i.test(c))); if (h < 0) return null;
+  const H = rows[h], at = re => H.findIndex(c => re.test(c)), wi = at(/^weight/i), fi = at(/^body\s*fat/i), di = at(/date/i) >= 0 ? at(/date/i) : at(/time/i), ti = H.findIndex((c, i) => i !== di && /time/i.test(c));
+  const kg = /kg/i.test(H[wi]) || rows.slice(h + 1).some(r => /kg/i.test(r[wi])), body = rows.slice(h + 1), dmy = body.some(r => +/^(\d{1,2})[./-]\d{1,2}[./-]\d{4}/.exec(r[di] || '')?.[1] > 12), W = {}, F = {};
+  for (const r of body) {
+    const c = r[di] || '', y = /(\d{4})[./-](\d{1,2})[./-](\d{1,2})/.exec(c), z = /(\d{1,2})[./-](\d{1,2})[./-](\d{4})/.exec(c), d = y ? [+y[1], +y[2], +y[3]] : z ? [+z[3], +z[dmy ? 2 : 1], +z[dmy ? 1 : 2]] : null, p = d ? new Date(d[0], d[1] - 1, d[2]) : new Date(c);
+    if (isNaN(p)) continue;
+    const k = keyOf(p), q = /(\d{1,2}):(\d\d)(?::\d\d)?\s*([ap]m)?/i.exec(c + ' ' + (ti >= 0 ? r[ti] : '')), min = q ? (q[3] ? +q[1] % 12 + (/p/i.test(q[3]) ? 12 : 0) : +q[1]) * 60 + +q[2] : 0, w = num(r[wi]) * (kg ? 2.20462 : 1), f = fi >= 0 ? num(r[fi]) : 0;
+    if (k > today()) continue;
+    if (w > 20 && w < 1000 && (!W[k] || min < W[k][0])) W[k] = [min, Math.round(w * 10) / 10];
+    if (f && f < 80 && (!F[k] || min < F[k][0])) F[k] = [min, f];
+  }
+  const l = x => Object.entries(x).map(([k, v]) => [k, v[1]]).sort((a, b) => a[0] < b[0] ? -1 : 1); return Object.keys(W).length ? { Weight: l(W), 'Body fat': l(F) } : null;
+}
+function askBody(body, aim) {
+  const w = body.Weight || [], other = Object.entries(body).filter(([k, l]) => k !== 'Weight' && l.length).length; cur = { body, aim };
+  open(head('Import measurements?') + `<p class="none">${w.length ? `${plural(w.length, 'weigh-in')} from ${shortDate(w[0][0])} to ${shortDate(w.at(-1)[0])}, first ${lb(w[0][1])} lb and last ${lb(w.at(-1)[1])} lb. ` : ''}${other ? `${plural(other, 'other measurement')}. ` : ''}Days you already logged stay as they are.</p><button class="go" data-w="importbody">Import</button>`);
+}
+
+/* ---------- PR graph: your best so far, a point each time you beat it ---------- */
+let prName = '', prKind = 'h';
+function prPoints(name, k) { let best = 0; return exPoints(name, k).filter(p => p.v > best + .01 && (best = p.v)); }
+function prSection() {
+  const l = exNames().filter(x => !typeOf(x) && exPoints(x, 'h').length); if (!l.length) return '';
+  if (!l.includes(prName)) prName = l[0];
+  return `<section><h2>PR graph</h2><select id="pe" aria-label="Exercise">${options(l, prName)}</select><select id="pk" aria-label="Type of record">${options([['h', 'Heaviest weight'], ['e', 'Estimated 1-rep max']], prKind)}</select><div id="prchart">${prChart()}</div></section>`;
+}
+function prChart() { const p = prPoints(prName, prKind); return trend('pr', p, { unit: 'lb' }) + (p.length ? `<p class="none">${p.length > 1 ? `Up ${lb(Math.round((p.at(-1).v - p[0].v) * 10) / 10)} lb over ${plural(p.length - 1, 'new record')} since ${shortDate(p[0].id)}` : 'Your first mark. Beat it to add a point.'}</p>` : ''); }
 
 /* ---------- finished workouts ---------- */
 function workSheet(i) {
@@ -817,6 +946,17 @@ const ACTS = {
   exercise(d) { exerciseSheet(d.n); },
   settings: settingsSheet, csv, timer: timerSheet, finish: finishSheet,
   body(d) { bodySheet(d.n); },
+  aim: aimSheet,
+  range(d) { range = d.n; off = 0; $('bcharts').innerHTML = bodyCharts(); },
+  shiftrange(d) { off = Math.min(0, off + +d.i); $('bcharts').innerHTML = bodyCharts(); },
+  usetarget(d) { const k = +d.i, by = k / S.goal.k; commit('Daily goal is now ' + n(k), () => { for (const x of ['p', 'c', 'f']) S.goal[x] = Math.round(S.goal[x] * by); S.goal.k = k; }); },
+  importbody() {
+    const { body, aim } = cur; tab = 'Body';
+    commit('Measurements imported', () => {
+      for (const [k, l] of Object.entries(body)) if (l.length) { const mine = S.body[k] || [], has = new Set(mine.map(x => x[0])); S.body[k] = [...mine, ...l.filter(x => !has.has(x[0]))].sort((a, b) => a[0] < b[0] ? -1 : 1); }
+      if (aim?.w && !S.aim.w) S.aim = { ...aim, from: weights().at(-1)?.[1] || 0 };
+    });
+  },
   delbody(d) { const k = cur.body; commit('Removed', () => { S.body[k] = S.body[k].filter(x => x[0] !== d.n); }); },
   // templates
   tpl(d) { tplSheet(+d.i); },
@@ -906,6 +1046,9 @@ function workSubmit(id) {
   else if (id === 'bodyf') {
     const k = cur.body, v = num(val('bv')), d = val('bd') || today(); if (!v) return $('bv').focus();
     commit('Logged ' + k.toLowerCase(), () => { S.body[k] = [...(S.body[k] || []).filter(x => x[0] !== d), [d, v]].sort((a, b) => a[0] < b[0] ? -1 : 1); });
+  } else if (id === 'aimf') {
+    const w = num(val('aw')), rate = num(val('ar')) || .5;
+    commit(w ? 'Goal weight saved' : 'Goal weight turned off', () => { S.aim = { w, rate, from: w === S.aim.w ? S.aim.from : weights().at(-1)?.[1] || 0 }; });
   } else if (id === 'newexf') {
     const name = val('xn'), k = name.toLowerCase(), old = exNames().find(x => same(x, name)); if (!name) return;
     if (!old) S.info[k] = { ...S.info[k], n: name, p: val('xp'), t: +val('xt') };
@@ -923,6 +1066,8 @@ function workInput(el) {
   else if (id === 'rq' || id === 'rp') $('rres').innerHTML = recordList($('rq').value, $('rp').value);
   else if (id === 'tn') cur.t.n = value;
   else if (id === 'tf') cur.t.f = value;
+  else if (id === 'aspan') { span = +value; $('advice').innerHTML = adviceHtml(); }
+  else if (id === 'pe' || id === 'pk') { if (id === 'pe') prName = value; else prKind = value; $('prchart').innerHTML = prChart(); }
   else if (id === 'pw' || id === 'pb') $('po').textContent = plateText();
   else if (id === 'ck') { const k = CHARTS[typeOf(cur.name)].find(x => x[0] === value); $('chart').innerHTML = chart(exPoints(cur.name, k[0]), k[2]); }
   else if (id === 'nt') { const e = S.live.ex[cur.i], v = value.trim(); if (v) e.note = v; else delete e.note; draw(true); clearTimeout(typing); typing = setTimeout(flush, 400); }
@@ -937,7 +1082,7 @@ $('phone').addEventListener('click', ev => {
   if (ev.target === $('shade')) return close();
   const b = ev.target.closest('button'); if (!b) return;
   const d = b.dataset;
-  if (d.tab) { tab = d.tab; if (tab === 'Today') view = today(); page = S.live ? 'live' : ''; draw(); }
+  if (d.tab) { if (d.tab === 'Settings') before = tab; tab = d.tab; if (tab === 'Today') view = today(); page = S.live ? 'live' : ''; draw(); }
   else if (d.day) { view = shift(view, +d.day); if (view > today()) view = today(); draw(true); }
   else if (d.goto) { view = d.goto; tab = 'Today'; draw(); }
   else if ('add' in d) { if (d.add === '' && tab !== 'Today') view = today(); searchSheet(d.add === '' ? guess() : +d.add); }
@@ -973,7 +1118,7 @@ $('phone').addEventListener('click', ev => {
 $('phone').addEventListener('submit', ev => {
   ev.preventDefault();
   const id = ev.target.id, val = i => $(i).value.trim();
-  if (['finf', 'bodyf', 'newexf'].includes(id)) return workSubmit(id);
+  if (['finf', 'bodyf', 'newexf', 'aimf'].includes(id)) return workSubmit(id);
   if (id === 'quickf') {
     const { e, i } = cur, f = [val('qn') || 'Quick add', '1 serving', ...['qk', 'qp', 'qc', 'qf'].map(x => num(val(x)))];
     if (!f.slice(2).some(x => x > 0)) return $('qk').focus();
@@ -1029,7 +1174,7 @@ function rollover() {
   if (!S || t === seen || !$('shade').hidden) return;
   if (view === seen) view = t;
   seen = t;
-  if (tab === 'Today' || tab === 'Week') draw(true);
+  if (tab === 'Today' || tab === 'Week' || tab === 'Body') draw(true);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { rollover(); tick(); } else { if (cam) close(); if (typing) flush(); } });
 setInterval(rollover, 30000);
@@ -1038,6 +1183,7 @@ if (channel) channel.onmessage = async () => {
   try { S = clean(legacy ? JSON.parse(localStorage.getItem(KEY)) : await readData()); if (!S.live && page === 'live') page = ''; close(); draw(true); } catch {}
 };
 
+$('file').accept = '.json,.csv,application/json,text/csv';
 $('nav').insertAdjacentHTML('beforebegin', '<button id="mini" data-w="resume" hidden></button>');
 load().then(ok => {
   if (ok) return draw();
