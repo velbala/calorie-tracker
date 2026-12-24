@@ -24,13 +24,14 @@ const shift = (k, by) => { const d = dateOf(k); d.setDate(d.getDate() + by); ret
 const today = () => keyOf(new Date());
 
 /* ---------- saved data ----------
-   {v, goal:{k,p,c,f}, base:[4 names], foods:[own foods], codes:{barcode: food}, days:{'YYYY-MM-DD':{meals:[{n,c,extra}], log:[{f,m,q,s}], sup:[{n,d}]}},
+   {v, goal:{k,p,c,f}, base:[4 names], foods:[own foods], codes:{barcode: food}, days:{'YYYY-MM-DD':{meals:[{n,c,extra}], log:[{f,m,q,s,at,k}], sup:[{n,d,at}]}},
     tpl:[{n, ex:[{n,sets,j}]}], work:[{id:'YYYY-MM-DDTHH:MM:SS', n, min, note, s, ex:[{n,t,j,note, sets:[[lb,reps]]}]}] newest first, live: the workout in progress or null,
     info:{name in lower case: {n, p: body part, t, rest}}, opt:{rest, bar, sound, awake}, body:{name: [[date, value]]}}
    In an exercise, t is 1 for timed (seconds instead of reps) or 2 for cardio (miles and minutes), and j means superset with the next one.
    A finished set is [lb, reps] or [lb, reps, type, rpe], where type is W warm-up, D drop set, F to failure or empty.
-   A food is [name, serving, calories, protein, carbs, fat]; each log entry keeps its own copy. s marks an imported entry. */
+   A food is [name, serving, calories, protein, carbs, fat]; each log entry keeps its own copy. s marks an imported entry, at is the time 'HH:MM', k marks a quick add. */
 const text = (v, max) => String(v ?? '').slice(0, max);
+const timeOf = x => /^([01]\d|2[0-3]):[0-5]\d$/.test(x?.at) ? { at: x.at } : {};
 const cleanFood = f => Array.isArray(f) && f[0] ? [text(f[0], 80), text(f[1], 40) || '1 serving', num(f[2]), num(f[3]), num(f[4]), num(f[5])] : null;
 const cleanEx = (e, sets) => ({ n: text(e.n, 60).trim(), ...([1, 2].includes(e.t) ? { t: e.t } : {}), ...(e.j ? { j: 1 } : {}), ...(e.note ? { note: text(e.note, 300) } : {}), sets });
 const BODY = [['Weight', 'lb'], ['Body fat', '%'], ['Neck', 'in'], ['Shoulders', 'in'], ['Chest', 'in'], ['Waist', 'in'], ['Hips', 'in'], ['Left arm', 'in'], ['Right arm', 'in'], ['Left thigh', 'in'], ['Right thigh', 'in'], ['Left calf', 'in'], ['Right calf', 'in']];
@@ -68,8 +69,8 @@ function clean(r) {
     const meals = d.meals.map(m => ({ n: text(m?.n, 30) || 'Meal', c: Math.min(5, Math.floor(num(m?.c))), ...(m?.extra ? { extra: 1 } : {}) }));
     out.days[k] = {
       meals,
-      log: (Array.isArray(d.log) ? d.log : []).map(e => ({ f: cleanFood(e?.f), m: Math.min(meals.length - 1, Math.floor(num(e?.m))), q: num(e?.q) || 1, ...(e?.s ? { s: 1 } : {}) })).filter(e => e.f),
-      sup: (Array.isArray(d.sup) ? d.sup : []).filter(x => x?.n).map(x => ({ n: text(x.n, 40), d: text(x.d, 20) })),
+      log: (Array.isArray(d.log) ? d.log : []).map(e => ({ f: cleanFood(e?.f), m: Math.min(meals.length - 1, Math.floor(num(e?.m))), q: num(e?.q) || 1, ...(e?.s ? { s: 1 } : {}), ...(e?.k ? { k: 1 } : {}), ...timeOf(e) })).filter(e => e.f),
+      sup: (Array.isArray(d.sup) ? d.sup : []).filter(x => x?.n).map(x => ({ n: text(x.n, 40), d: text(x.d, 20), ...timeOf(x) })),
     };
   }
   cleanWork(r, out);
@@ -175,7 +176,7 @@ function plate(d) {
 function allFoods() {
   // Recently logged first, then your own foods, the built-in list, and anything else ever logged.
   const key = f => f[0] + '|' + f[1], mine = [...S.foods, ...Object.values(S.codes)], fixed = new Map(mine.map(f => [key(f), f]).reverse());
-  const out = new Map(), add = f => { const k = key(f); if (!out.has(k)) out.set(k, fixed.get(k) || f); }; // your corrected numbers win over old log entries
+  const out = new Map(), add = f => { if (f[0] === 'Quick add') return; const k = key(f); if (!out.has(k)) out.set(k, fixed.get(k) || f); }; // your corrected numbers win over old log entries
   for (const k of Object.keys(S.days).sort().reverse().slice(0, 30)) for (const e of [...S.days[k].log].reverse()) if (out.size < 12) add(e.f);
   mine.forEach(add); FOODS.forEach(add);
   for (const d of Object.values(S.days)) for (const e of d.log) add(e.f);
@@ -196,9 +197,9 @@ const SCREENS = {
       (problem ? `<p class="note"><b>${esc(problem)}</b></p>` : '') +
       d.meals.map((x, m) => {
         const l = d.log.map((e, i) => [e, i]).filter(([e]) => e.m === m), a = l.map(z => z[0]);
-        return `<section><div class="mh"><span class="dot" style="background:var(--c${x.c})"></span><button class="nm" data-meal="${m}" aria-label="Edit ${esc(x.n)}">${esc(x.n)}${a.length ? `<small>${macros(a)}</small>` : ''}</button><b>${n(sum(2, a))}</b><button class="plus" data-add="${m}" aria-label="Add food to ${esc(x.n)}">${ic(PLUS, 20)}</button></div>${l.map(([e, i]) => `<button class="row" data-edit="${i}"><span>${esc(e.f[0])}<small>${esc(amount(e))}</small></span><b>${n(e.f[2] * e.q)}</b></button>`).join('') || '<p class="none">Nothing logged yet</p>'}</section>`;
+        return `<section><div class="mh"><span class="dot" style="background:var(--c${x.c})"></span><button class="nm" data-meal="${m}" aria-label="Edit ${esc(x.n)}">${esc(x.n)}${a.length ? `<small>${macros(a)}</small>` : ''}</button><b>${n(sum(2, a))}</b><button class="plus" data-add="${m}" aria-label="Add food to ${esc(x.n)}">${ic(PLUS, 20)}</button></div>${l.map(([e, i]) => `<button class="row" data-edit="${i}"><span>${esc(e.f[0])}<small>${esc([amount(e), clockTime(e.at)].filter(Boolean).join(', '))}</small></span><b>${n(e.f[2] * e.q)}</b></button>`).join('') || '<p class="none">Nothing logged yet</p>'}</section>`;
       }).join('') +
-      `<section><button class="wide" data-newmeal>${ic(PLUS, 20)}Add meal</button></section><section><div class="mh"><h2>Supplements</h2></div>${d.sup.map((x, i) => `<button class="row" data-sup="${i}"><span>${esc(x.n)}</span><b>${esc(x.d)}</b></button>`).join('') || '<p class="none">None logged</p>'}<button class="wide" data-newsup style="margin-top:14px">${ic(PLUS, 20)}Log supplement</button></section>` +
+      `<section><button class="wide" data-newmeal>${ic(PLUS, 20)}Add meal</button></section><section><div class="mh"><h2>Supplements</h2></div>${d.sup.map((x, i) => `<button class="row" data-sup="${i}"><span>${esc(x.n)}${x.at ? `<small>${clockTime(x.at)}</small>` : ''}</span><b>${esc(x.d)}</b></button>`).join('') || '<p class="none">None logged</p>'}<button class="wide" data-newsup style="margin-top:14px">${ic(PLUS, 20)}Log supplement</button></section>` +
       (S.work.some(w => w.id.startsWith(view)) ? `<section><div class="mh"><h2>Workouts</h2></div>${S.work.map((w, i) => w.id.startsWith(view) ? workRow(w, i) : '').join('')}</section>` : '');
   },
   Week() {
@@ -235,16 +236,26 @@ function guess() {
 }
 function searchSheet(m) {
   meal = m;
-  open(head('Add to ' + dayAt(view).meals[m].n) + `<button class="wide" data-scan>${ic('M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M8 9v6M12 9v6M16 9v6', 20)}Scan barcode</button>` + `<input id="q" type="search" placeholder="Search foods" aria-label="Search foods"><div id="res">${foodList('')}</div><button class="go" data-own>Add your own food</button><p class="note" style="padding:14px 0 0">Built-in nutrition values are approximate. Scanned foods come from Open Food Facts, which anyone can edit, so check them against the label.</p>`);
+  open(head('Add to ' + dayAt(view).meals[m].n) + `<button class="wide" data-scan>${ic('M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M8 9v6M12 9v6M16 9v6', 20)}Scan barcode</button><button class="wide" data-quick>${ic('M13 3L5 14h6l-1 7 8-11h-6z', 20)}Quick add calories</button><input id="q" type="search" placeholder="Search foods" aria-label="Search foods"><div id="res">${foodList('')}</div><button class="go" data-own>Add your own food</button><p class="note" style="padding:14px 0 0">Built-in nutrition values are approximate. Scanned foods come from Open Food Facts, which anyone can edit, so check them against the label.</p>`);
 }
 const isOwn = f => [...S.foods, ...Object.values(S.codes)].some(x => x[0] === f[0] && x[1] === f[1]);
 // Grams or ml in one serving, when the serving text says so: '39g', '1 can (355 ml)', '100 g cooked'.
 const weigh = f => { const m = /(\d+(?:\.\d+)?)\s?(g|ml)\b/i.exec(f[1]); return m && +m[1] > 0 ? { w: +m[1], u: m[2].toLowerCase() } : null; };
-const amount = e => { const w = weigh(e.f); return w && e.q * 2 % 1 ? `${Math.round(e.q * w.w * 10) / 10} ${w.u}` : `${e.q} × ${e.f[1]}`; };
+const clockTime = at => { if (!at) return ''; const [h, m] = at.split(':'); return `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`; };
+// New logs get the current time. On an earlier day the time is left blank, since now would be wrong.
+const nowTime = () => view === today() ? { at: stamp(new Date()).slice(11, 16) } : {};
+const mealAndTime = e => `<div class="two"><div><label for="ms">Meal</label><select id="ms">${dayAt(view).meals.map((x, i) => `<option value="${i}" ${i === e.m ? 'selected' : ''}>${esc(x.n)}</option>`).join('')}</select></div><div><label for="tm">Time</label><input id="tm" type="time" value="${e.at || ''}"></div></div>`;
+const readMealAndTime = e => { e.m = +$('ms').value; delete e.at; Object.assign(e, timeOf({ at: $('tm').value.slice(0, 5) })); };
+const amount = e => { if (e.k) return e.f[0] === 'Quick add' ? '' : e.q === 1 ? 'Quick add' : `${e.q} × quick add`; const w = weigh(e.f); return w && e.q * 2 % 1 ? `${Math.round(e.q * w.w * 10) / 10} ${w.u}` : `${e.q} × ${e.f[1]}`; };
 function portionSheet() {
-  const e = cur.e, isNew = cur.i == null, w = weigh(e.f);
-  open(head(e.f[0]) + `<p class="none">One serving is ${esc(e.f[1])}</p><div class="step"><button class="plus" data-q="-.5" aria-label="Less">${ic('M5 12h14')}</button><input id="qty" inputmode="decimal" aria-label="Servings" value="${e.q}"><button class="plus" data-q=".5" aria-label="More">${ic(PLUS)}</button></div>${w ? `<label for="wt">Or enter the amount in ${w.u}</label><input id="wt" inputmode="decimal" value="${Math.round(e.q * w.w * 10) / 10}">` : ''}<p id="calc" style="text-align:center;margin-top:14px"></p><label for="ms">Meal</label><select id="ms">${dayAt(view).meals.map((x, i) => `<option value="${i}" ${i === e.m ? 'selected' : ''}>${esc(x.n)}</option>`).join('')}</select><button class="go" data-save>${isNew ? 'Add food' : 'Save'}</button>${cur.code ? '<button class="link" data-fix>Numbers look wrong? Edit them</button>' : ''}${isNew ? (isOwn(e.f) ? '<button class="link" data-delown>Delete from my foods</button>' : '') : '<button class="link" data-del>Remove</button>'}`);
+  const e = cur.e, isNew = cur.i == null, w = weigh(e.f); if (isNew) Object.assign(e, nowTime());
+  open(head(e.f[0]) + `<p class="none">One serving is ${esc(e.f[1])}</p><div class="step"><button class="plus" data-q="-.5" aria-label="Less">${ic('M5 12h14')}</button><input id="qty" inputmode="decimal" aria-label="Servings" value="${e.q}"><button class="plus" data-q=".5" aria-label="More">${ic(PLUS)}</button></div>${w ? `<label for="wt">Or enter the amount in ${w.u}</label><input id="wt" inputmode="decimal" value="${Math.round(e.q * w.w * 10) / 10}">` : ''}<p id="calc" style="text-align:center;margin-top:14px"></p>${mealAndTime(e)}<button class="go" data-save>${isNew ? 'Add food' : 'Save'}</button>${cur.code ? '<button class="link" data-fix>Numbers look wrong? Edit them</button>' : ''}${isNew ? (isOwn(e.f) ? '<button class="link" data-delown>Delete from my foods</button>' : '') : '<button class="link" data-del>Remove</button>'}`);
   calc();
+}
+function quickSheet() {
+  const { e, i } = cur, isNew = i == null, v = k => isNew ? '' : Math.round(e.f[k] * e.q * 10) / 10 || '', box = (id, t, k, need = '') => `<div><label for="${id}">${t}</label><input id="${id}" inputmode="decimal" autocomplete="off" value="${need && !isNew ? v(k) || 0 : v(k)}" ${need}></div>`;
+  open(head(isNew ? 'Quick add' : 'Edit quick add') + `<form id="quickf"><div class="two">${box('qk', 'Calories', 2, 'required')}${box('qp', 'Protein (g)', 3)}${box('qc', 'Carbs (g)', 4)}${box('qf', 'Fat (g)', 5)}</div><label for="qn">Name (optional)</label><input id="qn" maxlength="60" autocomplete="off" value="${isNew || e.f[0] === 'Quick add' ? '' : esc(e.f[0])}" placeholder="Quick add">${mealAndTime(e)}<button class="go" type="submit">${isNew ? 'Add' : 'Save'}</button></form>${isNew ? '' : '<button class="link" data-del>Remove</button>'}`);
+  if (isNew) $('qk').focus();
 }
 function calc() { const e = cur.e; $('calc').textContent = `${n(e.f[2] * e.q)} calories, ${macros([e])}`; }
 const syncWeight = () => { const w = weigh(cur.e.f); if (w && $('wt')) $('wt').value = Math.round(cur.e.q * w.w * 10) / 10; };
@@ -931,12 +942,13 @@ $('phone').addEventListener('click', ev => {
   else if (d.goto) { view = d.goto; tab = 'Today'; draw(); }
   else if ('add' in d) { if (d.add === '' && tab !== 'Today') view = today(); searchSheet(d.add === '' ? guess() : +d.add); }
   else if ('pick' in d) { cur = { e: { f: shown[d.pick], m: meal, q: 1 } }; portionSheet(); }
-  else if ('edit' in d) { cur = { i: +d.edit, e: { ...dayAt(view).log[d.edit] } }; portionSheet(); }
+  else if ('edit' in d) { cur = { i: +d.edit, e: { ...dayAt(view).log[d.edit] } }; if (cur.e.k) quickSheet(); else portionSheet(); }
+  else if ('quick' in d) { cur = { e: { f: ['', '1 serving', 0, 0, 0, 0], m: meal, q: 1, k: 1, ...nowTime() } }; quickSheet(); }
   else if ('close' in d) close();
   else if (d.q) { cur.e.q = Math.max(.5, Math.round((cur.e.q + +d.q) * 100) / 100); $('qty').value = cur.e.q; syncWeight(); calc(); }
   else if ('save' in d) {
     if (!(cur.e.q > 0)) return $('qty').focus();
-    const { e, i, code } = cur; e.m = +$('ms').value; tab = 'Today';
+    const { e, i, code } = cur; readMealAndTime(e); tab = 'Today';
     change(i == null ? 'Added ' + e.f[0] : 'Saved', x => { if (code) S.codes[code] = e.f; if (i == null) x.log.push(e); else x.log[i] = e; });
   }
   else if ('del' in d) { const { e, i } = cur; change('Removed ' + e.f[0], x => x.log.splice(i, 1)); }
@@ -962,7 +974,12 @@ $('phone').addEventListener('submit', ev => {
   ev.preventDefault();
   const id = ev.target.id, val = i => $(i).value.trim();
   if (['finf', 'bodyf', 'newexf'].includes(id)) return workSubmit(id);
-  if (id === 'own') {
+  if (id === 'quickf') {
+    const { e, i } = cur, f = [val('qn') || 'Quick add', '1 serving', ...['qk', 'qp', 'qc', 'qf'].map(x => num(val(x)))];
+    if (!f.slice(2).some(x => x > 0)) return $('qk').focus();
+    readMealAndTime(e); e.f = f; e.q = 1; tab = 'Today';
+    change(i == null ? 'Added ' + f[0] : 'Saved', x => { if (i == null) x.log.push(e); else x.log[i] = e; });
+  } else if (id === 'own') {
     if (!val('on')) return;
     const f = [val('on'), val('os') || '1 serving', num(val('ok')), num(val('op')), num(val('oc')), num(val('of'))];
     const code = ownCode; if (code) S.codes[code] = f; else S.foods = [f, ...S.foods.filter(x => x[0] !== f[0] || x[1] !== f[1])];
@@ -985,7 +1002,7 @@ $('phone').addEventListener('submit', ev => {
       x.meals.splice(at, 0, { n: v, c: 4 + x.meals.length % 2, extra: 1 });
     });
   } else if (id === 'supf') {
-    const v = { n: val('sn'), d: val('sd') }, i = cur.i; if (!v.n) return;
+    const i = cur.i, v = { n: val('sn'), d: val('sd'), ...(i >= 0 ? timeOf(dayAt(view).sup[i]) : nowTime()) }; if (!v.n) return;
     change(i >= 0 ? 'Saved' : 'Logged ' + v.n, x => { if (i >= 0) x.sup[i] = v; else x.sup.push(v); });
   }
 });

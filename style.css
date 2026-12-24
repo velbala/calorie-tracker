@@ -98,4 +98,4 @@ details{margin-top:14px}summary{min-height:44px;display:flex;align-items:center;
 .reps{display:grid;grid-template-columns:60px 1fr 1fr;gap:8px 12px;font-variant-numeric:tabular-nums}.reps small{color:var(--soft)}
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;text-align:center}.cal small{color:var(--soft)}.cal span,.cal button{height:44px;display:grid;place-items:center;border-radius:50%;text-align:center}.cal button{background:var(--btn);color:#fff;font-weight:700}.cal .now{border:2px solid var(--red)}
 .weeks{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;align-items:end;margin-top:14px;text-align:center}.weeks i{display:block;background:var(--red);border-radius:4px 4px 0 0;margin-top:4px}.weeks small{display:block;height:20px;color:var(--soft);font-size:12px;white-space:nowrap;margin:4px -8px 0}
-input[type=date],input[type=datetime-local]{-webkit-appearance:none;appearance:none;padding:0 8px}
+input[type=time],input[type=date],input[type=datetime-local]{-webkit-appearance:none;appearance:none;padding:0 8px}
